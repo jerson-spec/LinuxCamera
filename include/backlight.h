@@ -7,13 +7,16 @@
 /* 修改：上电默认亮度。80% -> max=8 时落在第 6 档 */
 #define BACKLIGHT_DEFAULT_PERCENT  80
 
-/* 修改：最低档 */
-#define BACKLIGHT_MIN_PERCENT      10
+/*
+ * 修改：最低档。别让程序把自己调成全黑，真熄屏走 backlight_off()。
+ * 原来是 10%，暗环境下 12% 基本看不见；调到 40%，max=8 时落在第 3 档 38%。
+ */
+#define BACKLIGHT_MIN_PERCENT      40
 
 typedef struct {
 	int  fd;              /* 打开的 brightness 节点，-1 表示没打开 */
 	int  max;             /* max_brightness，本板是 8 */
-	int  min_level;       /* 对应 BACKLIGHT_MIN_PERCENT 的档位，本板是 1 */
+	int  min_level;       /* 对应 BACKLIGHT_MIN_PERCENT 的档位，本板是 3 */
 	int  level;           /* 当前档位 0..max */
 	int  orig;            /* 启动前的档位，deinit 时恢复 */
 	char dir[128];        /* /sys/class/backlight/backlight */

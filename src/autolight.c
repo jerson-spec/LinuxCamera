@@ -12,9 +12,13 @@
 
 #include "autolight.h"
 
-/* lux 低于阈值就取对应百分比；最后一项给 >=500 的情况 */
+/*
+ * lux 低于阈值就取对应百分比；最后一项给 >=500 的情况。
+ * 最低一档从 20% 提到 40%：暗环境下 20%（第 2 档）几乎看不见画面，
+ * 现在最暗也有 38%，还能看清屏幕内容。真正的熄屏走背光 off，不走这条曲线。
+ */
 static const int lux_thr[] = { 5, 30, 120, 500 };
-static const int lux_pct[] = { 20, 40, 80, 90, 100 };
+static const int lux_pct[] = { 40, 55, 80, 90, 100 };
 
 static int lux_to_level(int lux, int max_level)
 {
