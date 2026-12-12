@@ -33,4 +33,8 @@ int  backlight_max_level(const backlight_t *bl);
 int  backlight_level(const backlight_t *bl);
 int  backlight_set_level(backlight_t *bl, int level);
 
+/* 修改：熄屏用。off 直接写 0（绕开最低档），on 恢复刚才的档位 */
+int  backlight_off(backlight_t *bl);
+int  backlight_on(backlight_t *bl);
+
 #endif

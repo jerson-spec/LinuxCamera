@@ -32,6 +32,7 @@
 #include "backlight.h"	/* 修改：背光模块 */
 #include "lux.h"		/* 修改：光感读取 */
 #include "autolight.h"	/* 修改：自动亮度策略 */
+#include "settings.h"	/* 修改：设置页 */
 
 static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_save = 0;
@@ -450,6 +451,72 @@ static void lock_icon_draw(int locked)
 }
 
 /*
+ * 修改：设置入口，放在锁图标下面一格。
+ * 上锁时也允许进设置——锁是防误触拍照，不是防系统设置。
+ */
+#define SET_ICON_X	944
+#define SET_ICON_Y	96
+#define SET_ICON_W	64
+#define SET_ICON_H	56
+
+static int settings_icon_hit(int x, int y)
+{
+	return x >= SET_ICON_X && x < SET_ICON_X + SET_ICON_W &&
+	       y >= SET_ICON_Y && y < SET_ICON_Y + SET_ICON_H;
+}
+
+static void settings_icon_draw(void)
+{
+	osd_show_rect(SET_ICON_X, SET_ICON_Y, SET_ICON_W, SET_ICON_H,
+	              0x00282828);
+	osd_show_text_shadow(SET_ICON_X + 20, SET_ICON_Y + 20,
+	                     (const unsigned char *)"SET",
+	                     0x00C0C0C0, 0x00000000);
+}
+
+/* 修改：把 fd 里积压的事件读掉，按键在设置页/熄屏时用它吞掉 */
+static void drain_fd(int fd)
+{
+	struct input_event ev;
+
+	while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev))
+		;
+}
+
+/*
+ * 修改：画设置页并切页。
+ * 双缓冲下不 flip 就看不到新内容——页面是整屏重画的，flip 一次即可。
+ */
+static void settings_show(settings_t *st, long long now_ms)
+{
+	settings_draw(st, now_ms);
+
+	if (lcd_doublebuffering_on())
+		(void)lcd_flip();
+}
+
+/*
+ * 修改：设置页铺满过整屏，回预览前必须把两块 buffer 都清黑。
+ * 相机预览只重画中间的图像区，两侧 letterbox 黑边不会自己去擦，
+ * 不清的话设置页的残影会一直留在黑边上。
+ */
+static void clear_screen_buffers(void)
+{
+	struct fb_var_screeninfo vi;
+	int i;
+
+	memset(&vi, 0, sizeof(vi));
+	Get_lcd_parameters(NULL, &vi);
+
+	for (i = 0; i < 2; i++) {
+		osd_show_rect(0, 0, (unsigned int)vi.xres,
+		              (unsigned int)vi.yres, 0x00000000);
+		if (lcd_doublebuffering_on())
+			(void)lcd_flip();
+	}
+}
+
+/*
  *	./test_camera_preview [path/camera.ini] [path/lcd.ini]
  */
 int main(int argc, char **argv)
@@ -475,6 +542,7 @@ int main(int argc, char **argv)
 	backlight_t bl;		/* 修改：背光句柄 */
 	lux_t lx;		/* 修改：光感句柄 */
 	autolight_t al;		/* 修改：自动亮度状态 */
+	settings_t st;		/* 修改：设置页 */
 	letterbox_t lb;
 	unsigned char *rgbbuf = NULL;
 	size_t size = 0;
@@ -495,6 +563,10 @@ int main(int argc, char **argv)
 	/* 修改：lux_val = -1 表示还没采到；last_lux_ms 控制 200ms 采样周期 */
 	int lux_val = -1;
 	long long last_lux_ms = 0;
+
+	/* 修改：亮屏超时用。screen_off = 1 表示已经熄屏，等下一次输入唤醒 */
+	long long last_input_ms = 0;
+	int screen_off = 0;
 	
 	char tbuf[32];
 	char filename[512];
@@ -578,6 +650,10 @@ int main(int argc, char **argv)
 		lux_ok = 1;
 	else
 		LOG_WARN("lux init failed, auto brightness off");
+
+	/* 修改：设置页初始化。默认不自动熄屏，行为保持不变 */
+	settings_init(&st, 0);
+	last_input_ms = (long long)get_time_ms();
 
 	/* 4. 相机：打开、设格式、请求帧率 */
 	pixfmt = camera_pixfmt_from_string(camera_cfg.format);
@@ -757,11 +833,25 @@ int main(int argc, char **argv)
 			if (r < 0) {
 				LOG_WARN("touch read error");
 			} else if (r == 1) {
+				long long now = (long long)get_time_ms();
+
+				last_input_ms = now;
+
 				/*
-				 * 修改：先看手势。
-				 * 上下滑只动亮度，不参与左右分区，所以不会误触发拍照。
+				 * 修改：熄屏后第一下只负责亮屏，不触发任何动作；
+				 * 设置页里只认行和按钮；其余才走手势和左右分区。
 				 */
-				if (tch.gesture == TOUCH_GESTURE_SWIPE_UP) {
+				if (screen_off) {
+					screen_off = 0;
+					backlight_on(&bl);
+					have_sequence = 0;
+					last_t0 = (double)now;
+					LOG_INFO("screen wake");
+				} else if (st.active) {
+					if (settings_tap(&st, tx, ty, now))
+						settings_show(&st,
+						              (long long)get_time_ms());
+				} else if (tch.gesture == TOUCH_GESTURE_SWIPE_UP) {
 					LOG_INFO("swipe up");
 					g_bright = 1;
 				} else if (tch.gesture == TOUCH_GESTURE_SWIPE_DOWN) {
@@ -771,10 +861,14 @@ int main(int argc, char **argv)
 					LOG_INFO("tap: %d,%d", tx, ty);
 
 					/*
-					 * 修改：先判是不是点在锁图标上；上锁后左右分区失效，
-					 * 但滑动亮度、KEY1/KEY2、HTTP 都不受影响。
+					 * 修改：先判图标。上锁只禁左右分区，
+					 * 滑动亮度、KEY1/KEY2、HTTP 都不受影响。
 					 */
-					if (lock_icon_hit(tx, ty)) {
+					if (settings_icon_hit(tx, ty)) {
+						settings_open(&st);
+						settings_show(&st, now);
+						LOG_INFO("settings open");
+					} else if (lock_icon_hit(tx, ty)) {
 						g_locked = !g_locked;
 						LOG_INFO("screen %s",
 						         g_locked ? "locked" : "unlocked");
@@ -789,9 +883,25 @@ int main(int argc, char **argv)
 			}
 		}		
 
-		/* 修改：按键按下 -> 拍照/切分辨率 */
-		if (key_idx >= 0 && (fds[key_idx].revents & POLLIN))
-			handle_buttons(key_fd);
+		/* 修改：按键。熄屏时先唤醒，设置页里吞掉，其余才拍照/切分辨率 */
+		if (key_idx >= 0 && (fds[key_idx].revents & POLLIN)) {
+			long long now = (long long)get_time_ms();
+
+			last_input_ms = now;
+
+			if (screen_off) {
+				drain_fd(key_fd);
+				screen_off = 0;
+				backlight_on(&bl);
+				have_sequence = 0;
+				last_t0 = (double)now;
+				LOG_INFO("screen wake (key)");
+			} else if (st.active) {
+				drain_fd(key_fd);
+			} else {
+				handle_buttons(key_fd);
+			}
+		}
 
 		/*
 		 * 修改：HTTP 只留一个入口。
@@ -810,6 +920,42 @@ int main(int argc, char **argv)
 
 			have_sequence = 0;
 			poll_timeout_cnt = 0;
+			continue;
+		}
+
+		/*
+		 * 修改：设置页 / 熄屏期间，摄像头照常出队归还，但不转换不上屏，
+		 * 免得 buffer 堆满丢帧。设置页还要处理按钮反馈过期和退出。
+		 */
+		if (st.active || screen_off) {
+			if (fds[0].revents & POLLIN) {
+				struct v4l2_buffer b;
+
+				if (camera_dequeue(&cam, &b) == 0) {
+					camera_queue(&cam, &b);
+					dq++;
+					q++;
+					poll_timeout_cnt = 0;
+				}
+			}
+
+			have_sequence = 0;
+
+			if (st.active) {
+				int tr = settings_tick(&st,
+				                       (long long)get_time_ms());
+
+				if (tr == 1)
+					settings_show(&st,
+					              (long long)get_time_ms());
+				else if (tr == 2) {
+					settings_close(&st);
+					clear_screen_buffers();
+					last_input_ms = (long long)get_time_ms();
+					LOG_INFO("settings close");
+				}
+			}
+
 			continue;
 		}
 
@@ -897,6 +1043,20 @@ int main(int argc, char **argv)
 			         dropped, get_vmrss_kb());
 			last_t0 = t3;
 			wait_time = conv_time = draw_time = n = 0;
+		}
+		
+		/* 修改：亮屏超时到点就关背光，触摸/按键唤醒见上面的分支 */
+		if (bl_ok && !screen_off) {
+			int timeout_s = settings_timeout_s(&st);
+			long long now = (long long)get_time_ms();
+
+			if (timeout_s > 0 &&
+			    now - last_input_ms >= (long long)timeout_s * 1000) {
+				if (backlight_off(&bl) == 0) {
+					screen_off = 1;
+					LOG_INFO("screen off (idle %d s)", timeout_s);
+				}
+			}
 		}
 		
 		/*
@@ -1043,6 +1203,8 @@ int main(int argc, char **argv)
 		
 		/* 修改：锁图标每帧重画，右侧黑边里，不挡画面 */
 		lock_icon_draw(g_locked);
+		/* 修改：设置入口，在锁图标下面 */
+		settings_icon_draw();
 
 		/* 双缓冲切页 */
 		if (lcd_doublebuffering_on() && lcd_flip() < 0)

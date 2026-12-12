@@ -210,6 +210,29 @@ int backlight_set_level(backlight_t *bl, int level)
 	return bl_apply(bl, level);
 }
 
+/* 修改：熄屏写 0。bl_apply 会把值夹到最低档，所以这里直接写 */
+int backlight_off(backlight_t *bl)
+{
+	if (bl == NULL || bl->fd < 0)
+		return -1;
+
+	if (bl_write_value(bl->fd, 0) < 0) {
+		LOG_WARN("backlight: off failed: %s", strerror(errno));
+		return -1;
+	}
+
+	return 0;
+}
+
+/* 修改：亮屏恢复刚才的档位；bl->level 没被 off 改过 */
+int backlight_on(backlight_t *bl)
+{
+	if (bl == NULL || bl->fd < 0)
+		return -1;
+
+	return bl_apply(bl, bl->level);
+}
+
 void backlight_deinit(backlight_t *bl)
 {
 	if (bl == NULL || bl->fd < 0)

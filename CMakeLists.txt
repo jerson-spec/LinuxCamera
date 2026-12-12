@@ -30,6 +30,7 @@ add_library(camera_core STATIC
     src/backlight.c   # 修改：背光
     src/lux.c         # 修改：光感
     src/autolight.c   # 修改：自动亮度策略
+    src/settings.c    # 修改：设置页
 )
 target_include_directories(camera_core PUBLIC
     include
