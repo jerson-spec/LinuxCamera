@@ -348,14 +348,15 @@ void camera_close(camera_t *cam);
   - `/stream` → 切一次 MJPG，循环 `DQBUF → send 分片 → QBUF`，退出恢复 YUYV；
 - 客户端连接先 `poll(300ms)`，浏览器预连接不发请求就直接关掉，避免堵住主循环。
 
-### 5.9 `backlight` / `lux` / `autolight`
+### 5.9 `backlight` / `lux` / `autolight` / `settings`
 
-三个小模块，都是为“屏幕跟着环境光走”拆出来的：
+四个小模块，前三块做“屏幕跟着环境光走”，最后一块是设置页：
 
 ```text
 include/backlight.h  src/backlight.c   sysfs 亮度，按档位操作
 include/lux.h        src/lux.c         AP3216C 读数，IIO 优先、i2c-dev 兜底
 include/autolight.h  src/autolight.c   纯策略：lux → 档位
+include/settings.h   src/settings.c    设置页：绘制、命中、待应用/已应用
 ```
 
 - `backlight`：只认 `/sys/class/backlight/backlight`。对外用百分比，内部按
@@ -365,10 +366,14 @@ include/autolight.h  src/autolight.c   纯策略：lux → 档位
   选哪条在 `open` 时定；
 - `autolight`：不碰 I/O，不打日志，输入 lux 和档位上限，输出下一档或 -1。
   阈值按实测定（0 / 80–90 / 1000 lux），连续 3 次一致才认，一次走一档，
-  手动滑动后 30 秒不自动，上电 1 秒宽限。
+  手动滑动后 30 秒不自动，上电 1 秒宽限；
+- `settings`：整屏页面，两行（governor / 亮屏时长）+ OK / BACK。点行只改
+  “待应用”值，OK 才写 sysfs，BACK 丢弃。只管画和命中，熄屏逻辑在主循环里
+  （`settings_timeout_s()` 给出已应用的秒数，0 = 永久）。
 
-主循环里三者的顺序是 `lux_read()` → `autolight_update()` →
-`backlight_set_level()`，200ms 一次，不占帧时间。
+主循环里亮度链路是 `lux_read()` → `autolight_update()` →
+`backlight_set_level()`，200ms 一次，不占帧时间。设置页打开时相机只做
+`DQBUF/QBUF`，不转换不上屏；退出时把两块 buffer 都清黑，避免 letterbox 残影。
 
 ### 5.10 `driver`
 
@@ -466,7 +471,8 @@ config_test          # 配置测试
 - `button_plat`：platform + input，两个按键；
 - `ap3216c`：I2C 光感 + IIO，`in_illuminance_input`；
 - 应用侧：背光、上下滑调亮度、按环境光自动调亮度；
-- 剩下的是产品侧（锁定屏、设置菜单），以及有余力再看 UVC/V4L2 内核代码。
+- 产品侧：锁定屏、设置页（governor / 亮屏时长）、熄屏唤醒；
+- 剩下相册/Web 管理，以及有余力再看 UVC/V4L2 内核代码。
 
 ### v2.0 前要做的重构
 

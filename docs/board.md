@@ -192,6 +192,36 @@ cat /sys/bus/iio/devices/iio:device*/in_illuminance_input
 实测：全黑 0、室内 80–90、手电约 1000。刚上电那几拍读数是 0–3，不可信，
 自动亮度做了 1 秒启动宽限。
 
+### 1.4 CPU 调频与熄屏
+
+板子跑的是 `cpufreq` 子系统，路径：
+
+```bash
+D=/sys/devices/system/cpu/cpu0/cpufreq
+cat $D/scaling_available_governors
+cat $D/scaling_cur_freq
+cat $D/scaling_governor
+```
+
+当前内核可用的 governor 六个：
+
+```text
+interactive conservative userspace powersave ondemand performance
+```
+
+- `performance` 锁最高频，测性能必须用它；
+- `powersave` 锁**最低频**，名字有误导性，它不是智能省电；
+- `userspace` 交给用户写 `scaling_setspeed`，内核不管；
+- `ondemand` / `conservative` / `interactive` 按负载自动调，激进程度依次降低。
+
+**powersave 下预览会持续丢帧**：单线程软件转换 + 逐行写屏扛不住最低频，
+日志表现是 `conv`/`draw` 变大、`wait` 接近 0、`dropped` 一直涨。
+想省电又不想丢帧，用 `ondemand`，或者压 `scaling_max_freq`，别用 powersave。
+
+熄屏是**应用层**做的，不走 fb blank：把 `brightness` 写 0，唤醒时恢复原档，
+见设置页的「亮屏时长」。`echo 1 > /sys/class/graphics/fb0/blank` 那条路会让
+`FBIOPAN_DISPLAY` 返回 EPERM、双缓冲降级，别混用。
+
 ---
 
 ## 2. 设备节点

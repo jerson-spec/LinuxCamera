@@ -20,8 +20,8 @@
 | 项目 | 当前值 |
 |---|---|
 | 项目 | i.MX6ULL Linux 相机（本地 + 网页） |
-| 当前阶段 | **v1.5 已打标签；W8–W9 驱动基本完成** |
-| 应用层 | v1.5：预览 + 触摸 + OSD + 拍照 + HTTP 推流；背光/自动亮度已接 |
+| 当前阶段 | **v1.5 已打标签；W8–W9 驱动基本完成；产品 M1 收口** |
+| 应用层 | 预览 + 触摸 + 按键 + OSD + 拍照 + HTTP 推流；背光/自动亮度/锁定屏/设置页 |
 | 驱动层 | 已完成 `hello_misc`、`button_plat`、`ap3216c`（IIO 光感） |
 | 语言 | C（用户态），C（内核模块） |
 | 采集 | V4L2 MMAP，4 buffer，`poll`，`VIDIOC_S_PARM` |
@@ -33,8 +33,8 @@
 | 光感 | AP3216C，I2C `0x1e`，总线 `21a0000.i2c`（`/dev/i2c-0`） |
 | 板子 IP | `192.168.10.50`（USB 转网口直连 PC） |
 | HTTP | `/`、`/snapshot.jpg`、`/stream`，端口 8888 |
-| 当前标签 | `v1.0`、`v1.5`，以及几个里程碑标签；HEAD 见 `git log --oneline -3` |
-| 下一步 | 锁定触摸屏、OSD 设置菜单，然后 v2.0 |
+| 当前标签 | `v1.0`、`v1.5`，以及若干里程碑标签；HEAD 见 `git log --oneline -3` |
+| 下一步 | 相册 / Web 管理（M3），然后 v2.0 重构 |
 
 一句话：
 
@@ -305,7 +305,9 @@ http://192.168.10.50:8888/snapshot.jpg    单张 JPEG
 - `button_plat`：platform 驱动 + input 子系统，两个 GPIO、两个键；
 - `ap3216c`：i2c_driver + IIO，光感以 `in_illuminance_input` 形式暴露；
 - 设备树：`driver/button_plat/lc_button.patch`，以及追加到 `.dts` 末尾的 `&i2c1 { ap3216c@1e; }`；
-- 应用已接入：按键（按名字找 `lc-button`）、上下滑调亮度、按环境光自动调亮度。
+- 应用已接入：按键（按名字找 `lc-button`）、上下滑调亮度、按环境光自动调亮度；
+- 产品侧：锁定屏（右侧 `LOCK/OPEN`）、设置页（governor / 亮屏时长、OK 生效 / BACK 取消）、
+  亮屏超时熄屏 + 触摸/按键唤醒。
 
 ### 6.2 当前行为
 
@@ -328,7 +330,10 @@ button: 1 irq=... key=60
   OSD 上的 lux 数值一样；
 - 自动亮度每 200ms 采一次，连续 3 次一致才改，一次走一档；
   上电有 1 秒宽限，手动滑动后 30 秒内不再自动调；
-- 实测：全黑 0 → 25%，室内 80–90 → 75%，手电约 1000 → 100%。
+- 实测：全黑 0 → 38%，室内 80–90 → 75%，手电约 1000 → 100%；
+- 设置页：`SET` 入口在锁图标下面；改完点 OK 生效并自动回预览（闪 `APPLIED`），
+  BACK 丢弃；governor 只列内核实际可用的档位，亮屏时长 30s/1min/5min/10min/NEVER；
+- 熄屏：到点背光写 0，触摸或按键唤醒；**唤醒的第一下不触发任何动作**。
 
 ### 6.3 已知问题
 
@@ -339,14 +344,14 @@ button: 1 irq=... key=60
 - 驱动加载后 `i2cget -y 0 0x1e ...` 会报 `Device or resource busy`，属正常；
 - IIO 设备号不固定（`iio:device0/1/2`），应用按 `name` 找，不写死编号；
 - 改完任何 `.ko` 都要 `rmmod` 再 `insmod`，否则跑的是旧模块；
+- 设置只存内存，重启回默认（NEVER + 当前 governor）；持久化方案见 README/性能文档；
+- `powersave` governor 下 `dropped` 会一直涨，是 CPU 瓶颈不是相机，别拿它测性能；
 - DTS patch 在 Windows 上生成容易变成 UTF-16，`patch` 会报
   “Only garbage was found”；要转 ASCII/UTF-8，或在 Ubuntu 上用 `diff` 生成。
 
 ### 6.4 还没做
 
-- OSD 设置菜单：亮度、熄屏、governor；
-- 锁定触摸屏：点图标后禁掉拍照/切分辨率，滑动和按键保留；
-- 相册 / Web 管理；
+- 相册 / Web 管理（M3）；
 - v2.0：线程化（本地预览 + 推流同时）、拆 `app.c`、单元测试、
   Buildroot 精简 + 开机自启 + 看门狗。
 
@@ -503,14 +508,14 @@ tail -f soak/soak_*.log
 
 ### 马上
 
-1. 锁死当前状态：`git status` 干净，`driver/ap3216c/` 和 `lux`、`autolight` 都已提交；
-2. 板子上把三轮演示跑一遍：预览 + KEY1/KEY2 + 上滑/下滑 + 遮光/手电。
+1. `git status` 干净，`settings`、亮度下限两笔都已经提交；
+2. 板子上把完整演示跑一遍：预览 → KEY1/KEY2 → 上滑/下滑 → 遮光/手电 →
+   点 `LOCK` 上锁 → 点 `SET` 改亮屏时长 → 等它熄屏 → 摸一下唤醒。
 
-### 产品侧（M1 收尾）
+### 产品侧（M3）
 
-1. 锁定触摸屏：右黑边放个图标，点了就禁掉拍照/切分辨率，滑动和按键保留；
-2. OSD 设置菜单：亮度、熄屏、governor；
-3. 再往后是相册/Web 管理。
+1. 相册 / Web 管理：`/` 页面列图、下载、删除；板子端把 `images/` 暴露出来；
+2. 设置持久化（可选，`state.ini`），别急着动 `app_config_t`。
 
 ### v2.0
 
@@ -549,7 +554,7 @@ tail -f soak/soak_*.log
 7. 确认 `lsmod | grep button`、`dmesg | grep button` 有两行；
 8. 按 KEY1/KEY2，确认拍照/切分辨率；
 9. `insmod ap3216c.ko`，确认 `in_illuminance_input` 有值、遮住会降；
-10. 再开始产品侧（锁定屏/设置菜单）或 v2.0。
+10. 再开始相册/Web 管理或 v2.0。
 
 ---
 
@@ -572,5 +577,6 @@ tail -f soak/soak_*.log
 
 ## 14. 最后一句
 
-> **v1.5 已经能演示；按键、背光、光感都用自写驱动接进来了。
-> 接下来是产品侧（锁定屏、设置菜单），最后才是 v2.0 的重构。**
+> **v1.5 已经能演示；按键、背光、光感都用自写驱动接进来了，
+> 产品侧的锁定屏和设置页也完成了。
+> 接下来是相册/Web 管理，最后才是 v2.0 的重构。**
