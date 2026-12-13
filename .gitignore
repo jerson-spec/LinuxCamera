@@ -27,3 +27,6 @@ linuxcamera_memo.md
 *.dts
 *.dtb
 *.dtsi
+
+# thread 练习中间文件
+src/thread/thread_*.c
