@@ -31,6 +31,10 @@ add_library(camera_core STATIC
     src/lux.c         # 修改：光感
     src/autolight.c   # 修改：自动亮度策略
     src/settings.c    # 修改：设置页
+    src/app.c         # 修改：v2.0 拆分，应用主体
+    src/display.c     # 修改：v2.0 拆分，预览上屏
+    src/snapshot.c    # 修改：v2.0 拆分，拍照
+    src/keys.c        # 修改：v2.0 拆分，按键
 )
 target_include_directories(camera_core PUBLIC
     include

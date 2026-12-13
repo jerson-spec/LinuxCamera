@@ -565,6 +565,7 @@ tail -f soak/soak_*.log
 | `README.md` | 对外入口、构建/运行、功能表 |
 | `docs/handoff.md` | 本文 |
 | `docs/driver.md` | W8–W9 驱动：hello_misc、button_plat、ap3216c、DTS、IIO |
+| `docs/refactor-v2.md` | v2.0 拆分：模块边界、依赖、验证 |
 | `docs/architecture.md` | 模块、数据流、技术债 |
 | `docs/board.md` | 板子、网络、部署、gdb、长跑 |
 | `docs/roadmap.md` | 版本计划、memo 产品想法、backlog |

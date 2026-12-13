@@ -809,7 +809,7 @@ yuyv: hoist chroma terms per pixel pair, inline clamp, drop memcpy (conv 25.9 ->
 
 
 
-# [ UI ]——2026_12_12
+#  [ UI ]——2026_12_12
 
 - app: lock screen toggle in right letterbox bar、 backlight: raise minimum brightness for dark rooms、 app: settings page with governor and screen timeout、（docs: settings page, powersave drop and brightness floor）；
 - 在 lcd 屏上做一些 UI 显示，就两部分：“锁”、“设置”：“锁”的作用在于使画面冻结，手指点击不触发拍照/切换分辨率，但不影响上下滑调整屏幕亮度、光感、按钮等功能；“设置”的作用在于点击后暂停画面预览，后台正常取放帧，在新界面里点击设置 “governer” 即 cpu 调频策略和 “brightness” 即屏幕亮屏时长，本质上都是对应修改文件系统相关文件完成设置，据此进一步体会到 linux “一切皆文件”的设计理念；
@@ -822,6 +822,6 @@ yuyv: hoist chroma terms per pixel pair, inline clamp, drop memcpy (conv 25.9 ->
 	 code -> git : 
 
     ```
-    以上四个commit;
+     以上四个commit;
     ```
 
