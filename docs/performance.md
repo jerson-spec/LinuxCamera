@@ -640,6 +640,57 @@ interactive conservative userspace powersave ondemand performance
 
 ---
 
+## 2026-12-13：采集线程骨架，100 轮暂停/恢复
+
+v2.0 线程化的第 1 步：线程里先不碰相机，只 `sleep_ms(100)` 假装取帧，
+目的是把暂停/恢复协议跑对。数据是这么来的：
+
+```bash
+for i in $(seq 100); do echo p; echo r; done | ./test_capture 2>&1 | tee capture_100.log
+```
+
+`p` 是暂停、`r` 是恢复，脚本连打 100 轮，中间不留人工间隔。
+
+### 结果
+
+| 指标 | 实测 |
+|---|---|
+| 轮数 | 100，全部成功，0 次 `pause TIMEOUT` |
+| 整轮耗时 | 10.2 s（100 轮，平均 102 ms/轮） |
+| pause ack | 90–101 ms，典型 100 ms |
+| resume | 0–1 ms |
+| 退出 | `thread stopped (loops=101)`，`join` 没挂 |
+
+`loops` 每轮 +1，最后 101——100 次暂停各自等到线程转完当前一圈，
+退出前又转了一圈，账对得上。
+
+### 这两个数怎么读
+
+**ack 接近 100 ms**，因为它就是在等当前这一圈 `sleep_ms(100)` 跑完。
+暂停检查放在循环开头，所以 ack 延迟的理论上限 = 一次循环的时间。
+
+第 2 步把 `sleep_ms(100)` 换成 `poll(cam->fd, 500)` 之后，这个上限会变成
+**500 ms + 一帧转换时间**，仍然远小于 2 s 超时，但 100 轮这组数据不能直接搬到第 2 步用，
+得重跑一遍。
+
+**resume 是 0–1 ms**，因为恢复时线程什么都不用等，收到 broadcast 就醒。
+
+### 没覆盖到的
+
+- 这 100 轮里**没有触发超时分支**。要验证它，得临时把 `CAPTURE_PAUSE_TIMEOUT_MS`
+  改成 1，再敲一次 `p`，看到 `pause TIMEOUT` 且之后线程还在转（说明回滚生效）。
+  这一步是手工做的，没进这批数据；
+- 没跑 TSan / helgrind。PC 上的练习程序跑过 TSan，板子上跑不了，暂时靠人工 review；
+- 日志时间戳是 `1970-01-01`，板子 RTC 没设，不影响数据，但多份日志对时间时会很烦。
+
+### 一个顺带发现
+
+`test_capture` 没有调 `log_init()`，`log.c` 里 `g_fp` 一直是 NULL，
+所以这些 `[INFO]` 只打到 stderr，`camera.log` / `lcd.log` 里一条都没有——
+不是日志坏了，是文件输出本来就要 `log_init(path)` 才开。
+
+---
+
 ## 可选优化项
 
 1. **转换直接写 framebuffer 行**：把 `yuyv_to_rgb()` 和 `lcd_write_line_rgb888()` 合成一遍，
