@@ -35,6 +35,7 @@
 #include "settings.h"
 #include "display.h"
 #include "keys.h"
+#include "capture.h"
 
 static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_save = 0;
@@ -228,7 +229,7 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 	int lux_ok = 0;
 	int http_fd = -1;
 	int key_fd = -1;
-	int poll_timeout_cnt = 0;
+	int cap_ok = 0;
 
 	struct fb_var_screeninfo lcd_var_screeninfo;
 	struct sigaction sa;
@@ -236,6 +237,7 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 	struct tm tm;
 
 	camera_t cam;
+	capture_t cap;
 	backlight_t bl;
 	lux_t lx;
 	autolight_t al;
@@ -249,8 +251,8 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 	app_config_t camera_cfg;
 	app_config_t lcd_cfg;
 
-	unsigned int dq, q, frames;
-	unsigned int last_sequence, have_sequence, dropped;
+	unsigned int frames;
+	unsigned long dropped;
 	double t0, t1, t2, t3, last_t0;
 	double wait_time, conv_time, draw_time, n;
 	double fps = 0.0;
@@ -269,6 +271,7 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 
 	memset(&cam, 0, sizeof(cam));
 	cam.fd = -1;
+	memset(&cap, 0, sizeof(cap));
 	memset(&bl, 0, sizeof(bl));
 	bl.fd = -1;
 	memset(&lx, 0, sizeof(lx));
@@ -277,8 +280,8 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 	memset(&lcd_cfg, 0, sizeof(lcd_cfg));
 	memset(&lb, 0, sizeof(lb));
 
-	dq = q = frames = 0;
-	last_sequence = have_sequence = dropped = 0;
+	frames = 0;
+	dropped = 0;
 	last_t0 = wait_time = conv_time = draw_time = n = 0.0;
 
 	/* 1. 相机配置（相机模块不再负责解析 ini） */
@@ -436,17 +439,24 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 	}
 	memset(rgbbuf, 0, size);
 
-	/* 9. 起流 */
+	/* 9. 起流，然后把相机交给采集线程 */
 	if (camera_start(&cam, camera_cfg.buffers) < 0) {
 		exit_code = -1;
 		goto cleanup;
 	}
 
+	if (capture_start(&cap, &cam, &camera_cfg,
+	                  (int)cam.width, (int)cam.height) < 0) {
+		exit_code = -1;
+		goto cleanup;
+	}
+	cap_ok = 1;
+
 	/*
-	 * poll 四个来源：摄像头、触摸、HTTP 监听、按键。
-	 * 后三个都是可选的，所以用 idx 记录它们在数组里的位置。
+	 * poll 三个来源：触摸、HTTP 监听、按键。相机归采集线程，
+	 * 主线程靠 poll 的 10ms 超时醒来，再 capture_copy() 取帧。
 	 */
-	struct pollfd fds[4];
+	struct pollfd fds[3];
 	int nfds = 0;
 	int touch_idx = -1;
 	int http_idx = -1;
@@ -454,7 +464,6 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 	int key_ev;
 	char key_dev[32];
 
-	fds[nfds].fd = cam.fd;      fds[nfds].events = POLLIN;  nfds++;
 	if (tch_ok) {
 		touch_idx = nfds;
 		fds[nfds].fd = tch.fd;  fds[nfds].events = POLLIN;  nfds++;
@@ -483,22 +492,12 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 	}
 
 	last_t0 = get_time_ms();
-	int timeout_ms = (frames == 0) ? 5000 : 2000;
 	while (!g_stop) {
-		fds[0].revents = 0;
 		t0 = get_time_ms();
 
-		ret = poll(fds, nfds, timeout_ms);
-		if (ret == 0) {
-			LOG_WARN("poll timeout");
-			poll_timeout_cnt++;
-			if (poll_timeout_cnt >= 3) {
-				LOG_ERROR("poll timeout: %d times!", poll_timeout_cnt);
-				exit_code = -1;
-				break;
-			}
-			continue;
-		} else if (ret < 0) {
+		/* 10ms 醒一次：没有输入事件也要看看采集线程有没有新帧 */
+		ret = poll(fds, nfds, 10);
+		if (ret < 0) {
 			if (errno == EINTR)
 				continue;
 			LOG_ERROR("poll: %s", strerror(errno));
@@ -524,7 +523,6 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 				if (screen_off) {
 					screen_off = 0;
 					backlight_on(&bl);
-					have_sequence = 0;
 					last_t0 = (double)now;
 					LOG_INFO("screen wake");
 				} else if (st.active) {
@@ -573,7 +571,6 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 				keys_drain(key_fd);
 				screen_off = 0;
 				backlight_on(&bl);
-				have_sequence = 0;
 				last_t0 = (double)now;
 				LOG_INFO("screen wake (key)");
 			} else if (st.active) {
@@ -597,35 +594,28 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 		if (http_idx >= 0 && (fds[http_idx].revents & POLLIN)) {
 			int cfd = http_accept(http_fd);
 
-			if (cfd >= 0)
+			if (cfd >= 0) {
+				/* 拍照/推流都会 stop/start 相机，先让采集线程停下 */
+				if (capture_pause(&cap) < 0) {
+					close(cfd);
+					exit_code = -4;
+					break;
+				}
 				http_serve(cfd, &cam, &camera_cfg, &g_stop);
+				capture_resume(&cap);
+			}
 
 			/* 推流结束后把触摸队列清空，避免“补触发” */
 			touch_flush(&tch);
 
-			have_sequence = 0;
-			poll_timeout_cnt = 0;
 			continue;
 		}
 
 		/*
-		 * 设置页 / 熄屏期间，摄像头照常出队归还，但不转换不上屏，
-		 * 免得 buffer 堆满丢帧。设置页还要处理按钮反馈过期和退出。
+		 * 设置页 / 熄屏期间：只处理设置页的 tick 和退出，不去取帧。
+		 * 采集线程还在跑，帧会覆盖到内部缓冲里，不会堆 buffer。
 		 */
 		if (st.active || screen_off) {
-			if (fds[0].revents & POLLIN) {
-				struct v4l2_buffer b;
-
-				if (camera_dequeue(&cam, &b) == 0) {
-					camera_queue(&cam, &b);
-					dq++;
-					q++;
-					poll_timeout_cnt = 0;
-				}
-			}
-
-			have_sequence = 0;
-
 			if (st.active) {
 				int tr = settings_tick(&st,
 				                       (long long)get_time_ms());
@@ -644,74 +634,32 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 			continue;
 		}
 
-		/* 检查帧 */
-		if (!(fds[0].revents & POLLIN)) {
-			if (fds[0].revents & POLLERR || fds[0].revents & POLLHUP) {
-				LOG_ERROR("poll exit");
-				exit_code = -3;
+		/* 从采集线程拷最新一帧；没有新帧就回去继续 poll */
+		t1 = get_time_ms();
+		if (!capture_copy(&cap, rgbbuf, size)) {
+			if (capture_has_error(&cap)) {
+				LOG_ERROR("capture: worker error");
+				exit_code = -4;
 				break;
 			}
 			continue;
 		}
 
-		{
-			struct v4l2_buffer buf;
+		frames++;
+		dropped = capture_dropped(&cap);
 
-			if (camera_dequeue(&cam, &buf) < 0) {
-				exit_code = -4;
-				break;
-			}
-			dq++;
-			poll_timeout_cnt = 0;
-			t1 = get_time_ms();
-
-			/* 丢帧统计 */
-			if (have_sequence && (buf.sequence - last_sequence) > 1)
-				dropped += buf.sequence - last_sequence - 1;
-			have_sequence = 1;
-			last_sequence = buf.sequence;
-
-			/* 短帧：还回去，丢这一帧 */
-			if (buf.bytesused <
-			    (unsigned int)(cam.width * cam.height * 2)) {
-				LOG_ERROR("short YUYV frame: %u < %d",
-				          buf.bytesused, cam.width * cam.height * 2);
-				if (camera_queue(&cam, &buf) < 0) {
-					exit_code = -5;
-					break;
-				}
-				q++;
-				continue;
-			}
-
-			if (yuyv_to_rgb(cam.mem[buf.index], rgbbuf,
-			                cam.width, cam.height) < 0) {
-				LOG_ERROR("yuyv_to_rgb failed");
-				exit_code = -6;
-				break;
-			}
-			t2 = get_time_ms();
-
-			/* 尽早归还，驱动可以继续采 */
-			if (camera_queue(&cam, &buf) < 0) {
-				exit_code = -7;
-				break;
-			}
-			frames++;
-			q++;
-
-			/* 上屏（按行写，letterbox 居中） */
-			if (display_image(rgbbuf, (int)cam.width, (int)cam.height,
-			                  lb.x_offset, lb.y_offset) < 0) {
-				exit_code = -8;
-				break;
-			}
+		/* 上屏（按行写，letterbox 居中） */
+		if (display_image(rgbbuf, (int)cam.width, (int)cam.height,
+		                  lb.x_offset, lb.y_offset) < 0) {
+			exit_code = -8;
+			break;
 		}
 
-		t3 = get_time_ms();
+		t2 = get_time_ms();
+		t3 = t2;
 		wait_time += t1 - t0;
-		conv_time += t2 - t1;
-		draw_time += t3 - t2;
+		conv_time += capture_conv_ms(&cap);
+		draw_time += t2 - t1;
 		n++;
 
 		/* 每秒统计 */
@@ -719,7 +667,7 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 			double dt = t3 - last_t0;
 
 			fps = n * 1000.0 / dt;
-			LOG_INFO("fps: %.1f, wait: %.1f, conv: %.1f, draw: %.1f, dropped: %u, rss: %ld kB",
+			LOG_INFO("fps: %.1f, wait: %.1f, conv: %.1f, draw: %.1f, dropped: %lu, rss: %ld kB",
 			         fps, wait_time / n, conv_time / n, draw_time / n,
 			         dropped, get_vmrss_kb());
 			last_t0 = t3;
@@ -787,11 +735,16 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 			snprintf(filename, sizeof(filename), "%s/IMG_%s.%s",
 			         camera_cfg.save_dir, tbuf, ext);
 
+			/* 拍照要 stop/start 相机，先让采集线程停在安全点 */
+			if (capture_pause(&cap) < 0) {
+				exit_code = -9;
+				g_save = 0;
+				break;
+			}
+
 			r = snapshot_mjpeg(&cam, &camera_cfg, filename, &shot_len);
 
-			/* 关键：重新起流后 buf.sequence 归零 */
-			have_sequence = 0;
-			poll_timeout_cnt = 0;
+			capture_resume(&cap);
 
 			if (r < 0) {
 				exit_code = -9;
@@ -818,11 +771,29 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 			if (sw_index > 3)
 				sw_index = 1;
 
+			/* 切分辨率要 stop/start 相机，先停采集线程 */
+			if (capture_pause(&cap) < 0) {
+				exit_code = -10;
+				g_res = 0;
+				break;
+			}
+
 			r = res_switch(&cam, &camera_cfg, &res_sw[sw_index - 1],
 			               &rgbbuf, &lb);
 
-			have_sequence = 0;
-			poll_timeout_cnt = 0;
+			if (r == 0) {
+				/* 内部帧跟着换尺寸；失败就退出，别拿旧尺寸继续跑 */
+				size = (size_t)cam.width * (size_t)cam.height * 3;
+				if (capture_resize(&cap, (int)cam.width,
+				                   (int)cam.height) < 0) {
+					capture_resume(&cap);
+					exit_code = -10;
+					g_res = 0;
+					break;
+				}
+			}
+
+			capture_resume(&cap);
 
 			if (r < 0) {
 				exit_code = -10;
@@ -853,16 +824,16 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 
 			if (bl_ok && lux_ok)
 				snprintf(osd2, sizeof(osd2),
-				         "fps: %.1f  drop: %u  bl: %d%%  lux: %d",
+				         "fps: %.1f  drop: %lu  bl: %d%%  lux: %d",
 				         fps, dropped,
 				         backlight_percent(&bl), lux_val);
 			else if (bl_ok)
 				snprintf(osd2, sizeof(osd2),
-				         "fps: %.1f  drop: %u  bl: %d%%",
+				         "fps: %.1f  drop: %lu  bl: %d%%",
 				         fps, dropped, backlight_percent(&bl));
 			else
 				snprintf(osd2, sizeof(osd2),
-				         "fps: %.1f  drop: %u", fps, dropped);
+				         "fps: %.1f  drop: %lu", fps, dropped);
 
 			/* 上锁时把提示换成解锁方式，避免以为程序卡死 */
 			if (g_locked)
@@ -878,12 +849,16 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 		}
 	}
 
-	LOG_INFO("DQbuf: %u, Qbuf: %u, Frames: %u", dq, q, frames);
+	LOG_INFO("Frames: %u, capture: produced=%lu dropped=%lu",
+	         frames, capture_produced(&cap), capture_dropped(&cap));
 
 cleanup:
 	if (exit_code != 0)
 		LOG_ERROR("exit_code: %d", exit_code);
 
+	/* 先停采集线程，再关相机 */
+	if (cap_ok)
+		capture_stop(&cap);
 	if (cam.fd >= 0)
 		camera_close(&cam);
 	if (http_ok)
