@@ -1,19 +1,23 @@
 /*
- * 修改（v2.0 线程化，第 1 步）：采集线程骨架的测试程序。
+ * 修改（v2.0 线程化，第 2 步）：采集线程的测试程序。
  *
- * 这一版线程不碰相机，只验证暂停/恢复/退出协议。
+ * 和上一步不同，这一版线程真的在 DQBUF/QBUF，所以测试程序要先把相机
+ * 打开、设格式、起流，再 capture_start。
+ *
  * 输入：p = 暂停，r = 恢复，q = 退出；Ctrl-D 等同 q。
  *
- * 第 1 步的验收：
- *   - p/r 各 100 次不死锁；
- *   - 暂停期间 loops 不再增长；
+ * 验收：
+ *   - 起线程后 frames 持续增长，dropped 基本不动；
+ *   - p 之后 frames 不再增长，r 之后恢复；
  *   - q 能干净退出，join 不挂。
  */
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <linux/videodev2.h>
 
 #include "capture.h"
+#include "camera.h"
 
 static long long now_ms(void)
 {
@@ -26,11 +30,36 @@ static long long now_ms(void)
 
 int main(void)
 {
+	camera_t cam;
 	capture_t cap;
 	char buf[64];
 
-	if (capture_start(&cap, NULL, NULL, 800, 600) < 0) {
+	memset(&cam, 0, sizeof(cam));
+	cam.fd = -1;
+
+	if (camera_open(&cam, "/dev/video1") < 0) {
+		fprintf(stderr, "camera_open failed\n");
+		return -1;
+	}
+	if (camera_set_format(&cam, 800, 600, V4L2_PIX_FMT_YUYV) < 0) {
+		fprintf(stderr, "camera_set_format failed\n");
+		camera_close(&cam);
+		return -1;
+	}
+	(void)camera_set_fps(&cam, 1, 30);
+
+	if (camera_start(&cam, 4) < 0) {
+		fprintf(stderr, "camera_start failed\n");
+		camera_close(&cam);
+		return -1;
+	}
+
+	printf("camera %ux%u streaming\n", cam.width, cam.height);
+
+	if (capture_start(&cap, &cam, NULL, (int)cam.width, (int)cam.height) < 0) {
 		fprintf(stderr, "capture_start failed\n");
+		camera_stop(&cam);
+		camera_close(&cam);
 		return -1;
 	}
 
@@ -41,9 +70,10 @@ int main(void)
 			long long t0 = now_ms();
 			int r = capture_pause(&cap);
 
-			printf("pause %s (%lld ms), loops=%lu\n",
+			printf("pause %s (%lld ms), frames=%lu dropped=%lu\n",
 			       r == 0 ? "ok" : "TIMEOUT",
-			       now_ms() - t0, capture_loops(&cap));
+			       now_ms() - t0,
+			       capture_produced(&cap), capture_dropped(&cap));
 		} else if (buf[0] == 'r') {
 			long long t0 = now_ms();
 
@@ -55,7 +85,12 @@ int main(void)
 	}
 
 	capture_stop(&cap);
-	printf("final loops=%lu\n", capture_loops(&cap));
+	printf("capture: frames=%lu dropped=%lu err=%d\n",
+	       capture_produced(&cap), capture_dropped(&cap),
+	       capture_has_error(&cap));
+
+	camera_stop(&cam);
+	camera_close(&cam);
 
 	return 0;
 }

@@ -1,37 +1,28 @@
 /*
- * 修改（v2.0 线程化，第 1 步）：采集线程骨架。
+ * 修改（v2.0 线程化，第 2 步）：采集线程接管 DQBUF/QBUF。
  *
- * 这一版线程里只 usleep，不碰相机。目的只有一个：
- * 把"暂停/恢复/退出"三条协议先跑对，后面换真取帧就不用再改协议。
+ * 线程循环：检查暂停 → poll(500ms) → DQBUF → 统计 → QBUF。
+ * 还不做 YUYV 转换、不建 RGB 环，主线程也还不画——这一步只验证
+ * “相机归线程独占”和暂停/恢复时出队确实停了。
  *
- * 三个容易出事的点，代码里的注释都标了：
+ * 三个协议点（和练习 D 一致）：
  *   1. pause_ack 只能在持有锁、确认 pause_req 之后置位；
- *   2. 暂停等待必须同时看 pause_req 和 run；
- *   3. 超时要回滚 pause_req，否则下一次 pause 立刻误判。
+ *   2. 暂停等待同时看 pause_req 和 run；
+ *   3. 暂停超时要回滚 pause_req。
  */
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
 #include <time.h>
+#include <poll.h>
+#include <linux/videodev2.h>
 
 #include "capture.h"
 #include "log.h"
 
 #define CAPTURE_PAUSE_TIMEOUT_MS	2000
-
-/*
- * camera_core 编译时带 _POSIX_C_SOURCE=200809L，usleep 在 glibc 里被藏掉了，
- * 所以统一用 nanosleep。
- */
-static void sleep_ms(int ms)
-{
-	struct timespec ts;
-
-	ts.tv_sec = ms / 1000;
-	ts.tv_nsec = (long)(ms % 1000) * 1000000L;
-	nanosleep(&ts, NULL);
-}
+#define CAPTURE_POLL_TIMEOUT_MS		500
 
 static long long now_ms(void)
 {
@@ -42,17 +33,27 @@ static long long now_ms(void)
 	return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
 }
 
+static void capture_set_error(capture_t *cap)
+{
+	pthread_mutex_lock(&cap->lock);
+	cap->err = 1;
+	pthread_mutex_unlock(&cap->lock);
+}
+
 /*
  * 线程主体。
- * 第 1 步：每次循环先检查暂停，再 usleep(100ms) 假装在取帧。
- * 第 2 步会把 usleep 换成 DQBUF/QBUF，暂停检查的位置不变。
+ * 第 3 步会在 DQBUF 和 QBUF 之间插 YUYV 转换，并把结果放进 RGB 环；
+ * 暂停检查的位置和现在一样，不用改。
  */
 static void *capture_thread(void *arg)
 {
 	capture_t *cap = arg;
+	camera_t *cam = cap->cam;
 
 	for (;;) {
-		int run;
+		struct pollfd pfd;
+		struct v4l2_buffer buf;
+		int run, pr;
 
 		pthread_mutex_lock(&cap->lock);
 
@@ -74,12 +75,52 @@ static void *capture_thread(void *arg)
 		if (!run)
 			break;
 
-		/* 2. 假装在取帧；第 2 步换成 camera_dequeue/queue */
-		sleep_ms(100);
+		/* 2. 等帧；超时就回顶部，重新看 pause/run */
+		pfd.fd = cam->fd;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+
+		pr = poll(&pfd, 1, CAPTURE_POLL_TIMEOUT_MS);
+		if (pr < 0) {
+			if (errno == EINTR)
+				continue;
+			LOG_ERROR("capture: poll failed: %s", strerror(errno));
+			capture_set_error(cap);
+			break;
+		}
+		if (pr == 0)
+			continue;
+
+		if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+			LOG_ERROR("capture: poll revents=0x%x", pfd.revents);
+			capture_set_error(cap);
+			break;
+		}
+		if (!(pfd.revents & POLLIN))
+			continue;
+
+		/* 3. 取一帧：统计完立刻还回去，让驱动继续采 */
+		if (camera_dequeue(cam, &buf) < 0) {
+			if (errno == EAGAIN)
+				continue;
+			LOG_ERROR("capture: dequeue failed: %s", strerror(errno));
+			capture_set_error(cap);
+			break;
+		}
 
 		pthread_mutex_lock(&cap->lock);
-		cap->loops++;
+		if (cap->have_seq && buf.sequence > cap->last_seq + 1)
+			cap->dropped += buf.sequence - cap->last_seq - 1;
+		cap->have_seq = 1;
+		cap->last_seq = buf.sequence;
+		cap->produced++;
 		pthread_mutex_unlock(&cap->lock);
+
+		if (camera_queue(cam, &buf) < 0) {
+			LOG_ERROR("capture: queue failed: %s", strerror(errno));
+			capture_set_error(cap);
+			break;
+		}
 	}
 
 	return NULL;
@@ -88,8 +129,10 @@ static void *capture_thread(void *arg)
 int capture_start(capture_t *cap, camera_t *cam, app_config_t *cfg,
                   int w, int h)
 {
-	if (cap == NULL)
+	if (cap == NULL || cam == NULL || cam->fd < 0) {
+		LOG_ERROR("capture: bad argument (cam not opened?)");
 		return -1;
+	}
 
 	memset(cap, 0, sizeof(*cap));
 	cap->cam = cam;
@@ -129,7 +172,7 @@ void capture_stop(capture_t *cap)
 
 	pthread_mutex_lock(&cap->lock);
 	cap->run = 0;
-	cap->pause_req = 0;		/* 退出优先于暂停，否则线程睡死在暂停里 */
+	cap->pause_req = 0;	/* 退出压过暂停：否则线程会停在暂停态等一个不会来的 resume */
 	pthread_cond_broadcast(&cap->cond);
 	pthread_mutex_unlock(&cap->lock);
 
@@ -139,7 +182,8 @@ void capture_stop(capture_t *cap)
 	pthread_cond_destroy(&cap->cond);
 	pthread_mutex_destroy(&cap->lock);
 
-	LOG_INFO("capture: thread stopped (loops=%lu)", cap->loops);
+	LOG_INFO("capture: thread stopped (frames=%lu, dropped=%lu)",
+	         cap->produced, cap->dropped);
 }
 
 int capture_pause(capture_t *cap)
@@ -186,7 +230,8 @@ int capture_pause(capture_t *cap)
 	pthread_mutex_unlock(&cap->lock);
 
 	t1 = now_ms();
-	LOG_INFO("capture: paused (ack in %lld ms)", t1 - t0);
+	LOG_INFO("capture: paused (ack in %lld ms, frames=%lu)",
+	         t1 - t0, cap->produced);
 
 	return 0;
 }
@@ -215,19 +260,52 @@ void capture_resume(capture_t *cap)
 	LOG_INFO("capture: resumed");
 }
 
-unsigned long capture_loops(capture_t *cap)
+unsigned long capture_produced(capture_t *cap)
 {
 	unsigned long v;
 
 	if (cap == NULL)
 		return 0;
 
-	/* stop 之后锁已经销毁，直接读普通字段 */
 	if (!cap->thread_started)
-		return cap->loops;
+		return cap->produced;
 
 	pthread_mutex_lock(&cap->lock);
-	v = cap->loops;
+	v = cap->produced;
+	pthread_mutex_unlock(&cap->lock);
+
+	return v;
+}
+
+unsigned long capture_dropped(capture_t *cap)
+{
+	unsigned long v;
+
+	if (cap == NULL)
+		return 0;
+
+	if (!cap->thread_started)
+		return cap->dropped;
+
+	pthread_mutex_lock(&cap->lock);
+	v = cap->dropped;
+	pthread_mutex_unlock(&cap->lock);
+
+	return v;
+}
+
+int capture_has_error(capture_t *cap)
+{
+	int v;
+
+	if (cap == NULL)
+		return 0;
+
+	if (!cap->thread_started)
+		return cap->err;
+
+	pthread_mutex_lock(&cap->lock);
+	v = cap->err;
 	pthread_mutex_unlock(&cap->lock);
 
 	return v;

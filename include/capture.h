@@ -2,15 +2,16 @@
 #define _CAPTURE_H
 
 /*
- * 修改（v2.0 线程化）：采集线程。
+ * 修改（v2.0 线程化，第 2 步）：采集线程。
  *
- * 第 1 步只有线程骨架和暂停/恢复协议，线程里先 usleep 假装修眠。
- * 第 2 步把 usleep 换成真正的 DQBUF/QBUF，第 3 步加 RGB 环。
+ * 这一版线程已经接管 DQBUF/QBUF，但还不做转换、不建 RGB 环：
+ * 取一帧就还回去，只统计帧数和 sequence 跳号。主线程此时还不画。
  *
- * 约定：
- *   - camera_t 和 cam->fd 归采集线程；
- *   - 主线程只有在 capture_pause() 返回 0 之后才能碰 camera_t；
- *   - 暂停超时返回 -1，调用方必须当成致命错误处理，不能继续。
+ * 约定（很重要）：
+ *   - camera 由调用方 open/set_format/start，capture_start 之前必须已经 streaming；
+ *   - camera_t 和 cam->fd 归采集线程，主线程只能在 capture_pause() 返回 0 后碰；
+ *   - capture_stop() 之后由调用方负责 camera_stop/close；
+ *   - 暂停超时返回 -1，调用方必须当致命错误处理。
  */
 
 #include <pthread.h>
@@ -20,7 +21,7 @@
 
 typedef struct {
 	pthread_t tid;
-	camera_t *cam;			/* 第 1 步没用，先挂着 */
+	camera_t *cam;
 	app_config_t *cfg;
 
 	pthread_mutex_t lock;
@@ -35,12 +36,13 @@ typedef struct {
 	int width;
 	int height;
 
-	unsigned long loops;		/* 第 1 步拿来看线程还在不在转 */
-	unsigned long produced;
-	unsigned long dropped;
+	int have_seq;			/* 是否已经收过第一帧的 sequence */
+	unsigned long last_seq;
+	unsigned long produced;		/* 成功 DQBUF 的帧数 */
+	unsigned long dropped;		/* 按 sequence 跳号累计 */
 } capture_t;
 
-/* 返回 0 成功；-1 创建线程失败 */
+/* 返回 0 成功；-1 创建线程失败。要求 cam 已经 streaming */
 int  capture_start(capture_t *cap, camera_t *cam, app_config_t *cfg,
                    int w, int h);
 
@@ -53,7 +55,9 @@ int  capture_pause(capture_t *cap);
 /* 恢复线程；如果根本没暂停，直接返回 */
 void capture_resume(capture_t *cap);
 
-/* 线程转了多少圈（测试/统计用，内部加锁读取） */
-unsigned long capture_loops(capture_t *cap);
+/* 统计/状态，内部加锁读取 */
+unsigned long capture_produced(capture_t *cap);
+unsigned long capture_dropped(capture_t *cap);
+int  capture_has_error(capture_t *cap);
 
 #endif
