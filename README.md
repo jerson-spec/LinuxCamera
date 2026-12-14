@@ -2,7 +2,7 @@
 
 基于 i.MX6ULL + Linux V4L2 的相机项目。
 
-> **当前状态：v1.5（能联网看）+ W8–W9 驱动基本完成**
+> **当前状态：v1.5（能联网看）+ W8–W9 驱动完成 + v2.0 分层/线程化完成**
 >
 > 已实现：
 > - V4L2 MMAP 采集、格式/分辨率枚举、MJPEG 保存 JPEG
@@ -821,7 +821,9 @@ p lcd_var_screeninfo_t
 17. `poll revents mismatch` 的 WARN 已经注释掉，日志里不该再出现；
 18. 光感驱动占了 `i2c-0` 的 `0x1e` 后，`i2cget` 会报 `EBUSY`，属正常；
 19. 自动亮度上电有 1 秒宽限，手动滑动后 30 秒内不自动调；
-20. 没有缩放、没有单元测试/CI；设置只存内存，重启回默认（NEVER + 当前 governor）。
+20. 没有缩放、没有单元测试/CI；设置只存内存，重启回默认（NEVER + 当前 governor）；
+21. 采集线程转换时持锁约 14ms，主线程拷帧要等，`draw` 指标因此从 8.6ms 变成约 20ms（口径变化）；
+22. 线程版 RSS 比单线程多约 1.44MB（内部 RGB 帧）；640×480@30 下 conv+draw 已贴近 33ms 预算。
 
 ---
 
@@ -883,7 +885,8 @@ p lcd_var_screeninfo_t
 
 ### v2.0
 
-- [ ] 分层重构（camera/display/osd 从测试程序里抽出来）
+- [x] 分层重构（app/display/snapshot/keys，测试程序只剩入口）
+- [x] 采集线程（相机归 worker，主线程拷帧上屏；单缓冲）
 - [ ] 单元测试
 - [ ] 多客户端 / 鉴权 / HTTPS
 - [ ] 本地预览 + 网页推流同时（先测 libjpeg-turbo 编解码开销）

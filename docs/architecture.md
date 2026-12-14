@@ -1,6 +1,6 @@
 # 架构说明
 
-> 当前状态：**v1.5 + W8–W9 驱动基本完成**（预览/触摸/OSD/拍照/HTTP + 字符设备、platform/input 按键、I2C 光感）。
+> 当前状态：**v1.5 + W8–W9 驱动完成 + M1 产品闭环 + v2.0 分层/线程化**（预览/触摸/OSD/拍照/HTTP + 字符设备、platform/input 按键、I2C 光感）。
 >
 > 本文描述当前真实代码结构，不描述理想中的最终架构。
 > 新会话请先读 `docs/handoff.md`，再读本文；驱动细节看 `docs/driver.md`。
@@ -85,8 +85,18 @@ open video
 对应程序：
 
 ```text
-tests/manual/test_camera_preview.c
+tests/manual/test_camera_preview.c   （入口，实际逻辑在 src/app.c）
 ```
+
+v2.0 线程化之后，上面这条链路被拆成两段：
+
+```text
+采集线程：poll → DQBUF → 短帧检查 → yuyv_to_rgb 到内部帧 → QBUF
+主线程  ：poll(10ms) → capture_copy 到 rgbbuf → 逐行写屏 → OSD → flip
+```
+
+拍照、切分辨率、推流前先 `capture_pause()`，等线程 ack 再动相机；切分辨率后
+`capture_resize()` 换内部帧尺寸。细节见 `docs/refactor-v2.md` 第 9 节。
 
 ### 2.3 合成色条测试
 
@@ -398,20 +408,39 @@ include/settings.h   src/settings.c    设置页：绘制、命中、待应用/�
 | `test_Get_images.c` | V4L2 采集/枚举/保存 JPEG |
 | `test_Draw_region.c` | LCD 参数打印 + 绘制区域 |
 | `test_Trans_YUYV.c` | 合成 YUYV 色条 → RGB → LCD |
-| `test_camera_preview.c` | v1.5 主程序：预览 + 触摸 + 按键 + 拍照 + OSD + HTTP |
+| `test_camera_preview.c` | 主程序入口，只剩参数解析 + `app_run()` |
 | `test_lux.c` | 光感直读小测试，5Hz 打印 lux |
+| `test_capture.c` | 采集线程测试：p/r 暂停恢复，看 frames/dropped |
 
-### 5.12 构建目标
+### 5.12 `capture`（采集线程）
+
+```text
+include/capture.h   src/capture.c
+```
+
+- 相机 `camera_t` 和 fd 归采集线程独占，主线程不能直接碰；
+- 线程循环：暂停检查 → `poll(500ms)` → `DQBUF` → 短帧检查 → `yuyv_to_rgb` 到内部帧
+  → `QBUF`；
+- 主线程 `poll(10ms)` 醒来调 `capture_copy()` 拷到自己的 `rgbbuf` 再上屏；
+- 拍照/切分辨率/推流前 `capture_pause()`（等 ack，2s 超时），之后 `capture_resume()`；
+- 切分辨率后 `capture_resize()` 重分配内部帧。
+
+只有一块内部帧（约 1.44MB），没有环、没有 pipe：当前 15fps 下够用，三槽环 + wake pipe
+的设计留给双端预览，记录在 `docs/refactor-v2.md` 第 8 节。
+
+### 5.13 构建目标
 
 ```text
 camera_core          # config.c + log.c + lcd.c + yuyv.c + camera.c + osd.c + touch.c + http.c
-                     # + backlight.c + lux.c + autolight.c
+                     # + backlight.c + lux.c + autolight.c + settings.c
+                     # + app.c + display.c + snapshot.c + keys.c + capture.c
 camera               # src/main.c，配置检查占位
 test_Get_images      # 采集测试
 test_Draw_region     # LCD 区域测试
 test_Trans_YUYV      # YUYV 色条演示
-test_camera_preview  # v1.5 主程序
+test_camera_preview  # 主程序
 test_lux             # 光感直读小测试
+test_capture         # 采集线程测试
 config_test          # 配置测试
 ```
 

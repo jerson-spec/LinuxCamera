@@ -133,3 +133,22 @@ test_camera_preview (main)
 **什么时候重启这套设计**：做双端同时的时候。前置是 libjpeg-turbo 编码实验
 （encode ≤ 30ms 才有戏），那时再决定是"环 + 拷贝"还是"环 + 指针交换"，以及编码线程
 放在采集线程里还是单独一条。
+
+## 9. 主程序接入线程（单缓冲，已完成）
+
+最终接进主程序的是最小版本，没有环、没有 pipe：
+
+- `capture` 内部只留**一块 RGB 帧**，采集线程做 `DQBUF → 短帧检查 → yuyv_to_rgb → QBUF`；
+- 主线程每 10ms `poll` 醒一次，`capture_copy()` 把最新一帧拷到自己的 `rgbbuf` 再上屏；
+- 没新帧就回去继续 poll，不重画 OSD；
+- 拍照、切分辨率、推流前 `capture_pause()`，之后 `capture_resume()`；
+- 切分辨率成功后 `capture_resize()` 重分配内部帧，同时更新主线程 `rgbbuf` 的 size。
+
+新增接口只有三个：`capture_copy()`、`capture_resize()`、`capture_conv_ms()`。
+
+实测（800×600）：15.0fps、conv 14.0ms、draw 19.7–21.9ms、dropped 0、RSS 7840 kB。
+`draw` 变大是口径问题（现在包含等采集线程锁和拷贝），不是写屏变慢，详见
+`docs/performance.md` 的 2026-12-14 一节。
+
+**线程化到此收口**。三槽环 + wake pipe 的设计留在第 8 节，等双端预览时再做；
+下一步是 Buildroot。
