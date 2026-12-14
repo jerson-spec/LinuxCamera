@@ -20,11 +20,11 @@
 | 项目 | 当前值 |
 |---|---|
 | 项目 | i.MX6ULL Linux 相机（本地 + 网页） |
-| 当前阶段 | **v1.5 已打标签；W8–W9 驱动基本完成；产品 M1 收口** |
-| 应用层 | 预览 + 触摸 + 按键 + OSD + 拍照 + HTTP 推流；背光/自动亮度/锁定屏/设置页 |
+| 当前阶段 | **v1.5 已打标签；W8–W9 驱动完成；M1 收口；v2.0 分层 + 线程化完成** |
+| 应用层 | 预览 + 触摸 + 按键 + OSD + 拍照 + HTTP 推流；背光/自动亮度/锁定屏/设置页；采集线程 |
 | 驱动层 | 已完成 `hello_misc`、`button_plat`、`ap3216c`（IIO 光感） |
 | 语言 | C（用户态），C（内核模块） |
-| 采集 | V4L2 MMAP，4 buffer，`poll`，`VIDIOC_S_PARM` |
+| 采集 | V4L2 MMAP，4 buffer，采集线程独占相机，主线程 `capture_copy` 拷贝 |
 | 显示 | `/dev/fb0`，1024×600，32bpp，双缓冲 + letterbox |
 | 摄像头 | `/dev/video1`，800×600@15 / 640×480@30 / 352×288@30 |
 | 触摸 | `goodix-ts`，`/dev/input/event1`（按名字找，不写死） |
@@ -34,7 +34,7 @@
 | 板子 IP | `192.168.10.50`（USB 转网口直连 PC） |
 | HTTP | `/`、`/snapshot.jpg`、`/stream`，端口 8888 |
 | 当前标签 | `v1.0`、`v1.5`，以及若干里程碑标签；HEAD 见 `git log --oneline -3` |
-| 下一步 | 相册 / Web 管理（M3），然后 v2.0 重构 |
+| 下一步 | Buildroot 精简 + 开机自启 + 看门狗；相册/Web 管理往后排 |
 
 一句话：
 
@@ -307,7 +307,9 @@ http://192.168.10.50:8888/snapshot.jpg    单张 JPEG
 - 设备树：`driver/button_plat/lc_button.patch`，以及追加到 `.dts` 末尾的 `&i2c1 { ap3216c@1e; }`；
 - 应用已接入：按键（按名字找 `lc-button`）、上下滑调亮度、按环境光自动调亮度；
 - 产品侧：锁定屏（右侧 `LOCK/OPEN`）、设置页（governor / 亮屏时长、OK 生效 / BACK 取消）、
-  亮屏超时熄屏 + 触摸/按键唤醒。
+  亮屏超时熄屏 + 触摸/按键唤醒；
+- v2.0：代码拆成 app/display/snapshot/keys，采集线程独占相机，主线程拷帧上屏，
+  拍照/切分辨率/推流前 pause。
 
 ### 6.2 当前行为
 
@@ -473,7 +475,7 @@ tail -f soak/soak_*.log
 
 ### 应用
 
-1. `test_camera_preview.c` 约 900 行，采集/显示/触摸/按键/HTTP/OSD 都在里面，v2.0 要拆；
+1. 已拆分：`app.c` / `display.c` / `snapshot.c` / `keys.c`，`test_camera_preview.c` 只剩入口；
 2. `lcd_write_line_rgb888` 只支持 32bpp；
 3. `yuyv_to_rgb` 没有 stride，只支持 `bytesperline == width*2`；
 4. `yuyv.c` 全局 `full`；
@@ -484,7 +486,12 @@ tail -f soak/soak_*.log
 9. 网页拍照不落盘；
 10. 推流时 LCD 冻结，不能双端同时；
 11. iOS Safari 不支持 MJPEG 流；
-12. 跑满 10 分钟 LCD 会被 console blank，`FBIOPAN_DISPLAY` 报错并降级单缓冲。
+12. 跑满 10 分钟 LCD 会被 console blank，`FBIOPAN_DISPLAY` 报错并降级单缓冲；
+13. 采集线程转换时持锁约 14ms，主线程 `capture_copy` 会等这一下，所以 `draw` 日志从
+    8.6ms 变成约 20ms——是统计口径变了，不是写屏变慢；
+14. 线程版 RSS 比单线程多约 1.44MB（内部 RGB 帧）；
+15. 设置页打开时主线程不拷帧，退出时 `Frames` 会比 `capture produced` 少一截，正常；
+16. 640×480@30 下 `conv + draw ≈ 34ms`，帧预算 33.3ms，已经贴边，加重活前要先优化拷贝/锁。
 
 ### 驱动
 
@@ -508,8 +515,8 @@ tail -f soak/soak_*.log
 
 ### 马上
 
-1. `git status` 干净，`settings`、亮度下限两笔都已经提交；
-2. 板子上把完整演示跑一遍：预览 → KEY1/KEY2 → 上滑/下滑 → 遮光/手电 →
+1. v2.0 分支合并回 master，打线程化里程碑标签；
+2. 板子上把完整演示再跑一遍：预览 → KEY1/KEY2 → 上滑/下滑 → 遮光/手电 →
    点 `LOCK` 上锁 → 点 `SET` 改亮屏时长 → 等它熄屏 → 摸一下唤醒。
 
 ### 产品侧（M3）
@@ -517,13 +524,14 @@ tail -f soak/soak_*.log
 1. 相册 / Web 管理：`/` 页面列图、下载、删除；板子端把 `images/` 暴露出来；
 2. 设置持久化（可选，`state.ini`），别急着动 `app_config_t`。
 
-### v2.0
+### v2.0 剩下的
 
-- 线程化（本地预览 + 推流同时，先测 libjpeg-turbo 编解码开销）；
-- 拆 `app.c` / `display.c`，`main.c` 只做编排；
 - 单元测试（`yuyv`、`config`、`autolight` 都能脱硬件测）；
-- Buildroot 精简 + 开机自启 + 看门狗；
+- Buildroot 精简 + 开机自启 + 看门狗（下一块要做的）；
 - 再往后的多客户端/鉴权/HTTPS。
+
+线程化和分层已经完成；三槽环 + wake pipe 的设计留给双端预览，先做 libjpeg-turbo
+编码实验再说，记录在 `docs/refactor-v2.md` 第 8 节。
 
 ---
 
@@ -565,6 +573,7 @@ tail -f soak/soak_*.log
 | `README.md` | 对外入口、构建/运行、功能表 |
 | `docs/handoff.md` | 本文 |
 | `docs/driver.md` | W8–W9 驱动：hello_misc、button_plat、ap3216c、DTS、IIO |
+| `docs/refactor-v2.md` | v2.0 拆分：模块边界、依赖、验证 |
 | `docs/architecture.md` | 模块、数据流、技术债 |
 | `docs/board.md` | 板子、网络、部署、gdb、长跑 |
 | `docs/roadmap.md` | 版本计划、memo 产品想法、backlog |

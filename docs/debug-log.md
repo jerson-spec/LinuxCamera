@@ -773,7 +773,7 @@ yuyv: hoist chroma terms per pixel pair, inline clamp, drop memcpy (conv 25.9 ->
 
   
 
-# [ light_app ]——2026_11_24
+# [ light_app ]——26_11_24
 
 -  （backlight: sysfs brightness control 、  touch: swipe gesture to adjust brightness ）、 (lux: AP3216C userland ALS reader 、  autolight: ambient light driven backlight 、 app: fix key_fd init and input name buffer)；
 
@@ -791,7 +791,7 @@ yuyv: hoist chroma terms per pixel pair, inline clamp, drop memcpy (conv 25.9 ->
 
 
 
-# [ light_driver ]——2026_11_25
+# [ light_driver ]——26_11_25
 
 - driver: AP3216C IIO light sensor、 lux: prefer iio sysfs, fall back to i2c-dev；
 
@@ -809,7 +809,7 @@ yuyv: hoist chroma terms per pixel pair, inline clamp, drop memcpy (conv 25.9 ->
 
 
 
-# [ UI ]——2026_12_12
+#  [ UI ]——26_12_12
 
 - app: lock screen toggle in right letterbox bar、 backlight: raise minimum brightness for dark rooms、 app: settings page with governor and screen timeout、（docs: settings page, powersave drop and brightness floor）；
 - 在 lcd 屏上做一些 UI 显示，就两部分：“锁”、“设置”：“锁”的作用在于使画面冻结，手指点击不触发拍照/切换分辨率，但不影响上下滑调整屏幕亮度、光感、按钮等功能；“设置”的作用在于点击后暂停画面预览，后台正常取放帧，在新界面里点击设置 “governer” 即 cpu 调频策略和 “brightness” 即屏幕亮屏时长，本质上都是对应修改文件系统相关文件完成设置，据此进一步体会到 linux “一切皆文件”的设计理念；
@@ -822,6 +822,39 @@ yuyv: hoist chroma terms per pixel pair, inline clamp, drop memcpy (conv 25.9 ->
 	 code -> git : 
 
     ```
-    以上四个commit;
+     以上四个commit;
+    ```
+
+
+
+# [ refactor and capture thread ]——26_12_14
+
+- [ refactor: split app/display/snapshot/keys out of test program ]、 [ add my thread codes, prepare for later capture multithreading ]、 [ capture: threaded skeleton with pause/resume protocol、 docs: capture thread pause/resume 100-cycle result ]、[ capture: drain camera in a worker thread with pause/resume、docs: capture thread 100-cycle results (sleep and real camera) ] 、 [ capture: convert frames in the worker, expose capture_copy、 app: consume frames from the capture thread、 docs: record the shelved ring/pipe design、docs: v2.0 threading results and module map ]；
+- 重构这一块 ai 做的，从原来的 test_camera_preview.c 测试程序里拆出 app.c（主要承载文件）、display.c（设置界面渲染文件）、keys.c （按键相关文件）、snapshot.c （捕捉一帧到内存、将一帧转成  JPG 等函数相关文件，同时服务于 “拍照” 和 “网页推流”），这样 test_camera_preview.c 中就仅保留输入参数的解析（/配置文件的解析），代码量从 1000+ 行减少到 30 行，作为测试程序而言清爽了很多；——refactor: split app/display/snapshot/keys out of test program
+
+- 下一步是 ”线程化“ ，先根据我之前课程练习的”多线程 + 信号量条件变量“的代码，结合 ai agent 的方向的提示、需要补充的内容增加修改，再交给网页端 ai 审查，写出三版线程文件，记录在 src/thread 文件夹下，git 提交只提交了最终版和 patch 文件，学习到了”谓词“的概念了解了其重要性，另外对于线程间的通信（休眠唤醒）方式和互相配合有了进一步了解和加深的印象，但是归根结底，这些代码让我盲写我还是做不到的，也没有试，只是说能看懂，可能再过一段时间就又看不懂需要回来补了；——add my thread codes, prepare for later capture multithreading
+
+- 练习完代码后就是用起来，也是分了几步：第一步是简单地在项目程序中用上线程间“暂停”和“恢复”的功能，这一步所做的事和练习代码的最终版几乎无区别；第二步和第三步是真正把“多线程”运用到项目中：把相机数据采集线程抽出来，在这个线程中做相机采集的那一套的假动作（DQBUF，REBUF），并沿用“暂停”、“恢复”的功能，这是第二步；接下来在第二步基础上做真正的数据处理，把 YUYV 到 RGB 转换的逻辑也写到线程里，这样原始数据的整条处理链路都从 app.c 中搬到了 capture.c 的线程函数中，之后 app.c 要数据——或是绘制 RGB，或是拍照，或是网页推流，就调用函数接口拿，拿到后 app.c 再调用之前分好层的各函数的函数接口处理，这样层次就变得非常清晰了（要注意切换分辨率要对应重新设置数据链路，于是 capture.c 中提供了 capture_resize 函数应对这种情况）。不过第三步相比第二步第一步及之前的代码来说——也即没有做线程化时的代码来说，因为线程化增加了拿锁放锁的时间消耗，所以对应就会挤压相机空闲时间段，wait 时间表现得更短。不过为了之后的双端预览等工作来说，线程化是必须的，这一额外开销也有办法压缩，所以总体一定是利大于弊的，要着眼全局来看；
+
+- 在这个过程中对于 git 分支管理也具象化了很多：以上这几个 commit 都是在新分支 v2.0 （后改名为 refactor-threading ）上所做的提交，重构 + （简单）线程化 功能做完完成他的使命后再并回的主分支，防止改坏了影响主分支功能；
+
+- 之所以说是简单线程化，在于 “多线程” 目前并没带来明显收益，反而额外挤压了 wait 时间，想要看到效果需要做到后续 “双端预览” 那一块或需要真正用到多线程的时候，所以目前看起来像是 “为了多线程而多线程”。况且功能也并不丰富，至少可以改进的地方有：
+
+  - **槽状态机**
+
+    ```
+    FREE ──采集选中──▶ WRITING ──转换完──▶ READY ──take──▶ BUSY ──release──▶ FREE
+    ```
+
+    **丢旧保新**：没有 FREE 时，挤掉 seq 最小的 READY 帧（`dropped++`），写入新帧；三格全 BUSY/WRITING 时直接丢这一帧。主线程 `capture_take()` 永远取 seq 最大的 READY，所以画面不会越放越旧。
+
+    **wake pipe**：采集线程每发布一帧写一个字节；主线程 `poll` 它，读到可读就把 pipe 读干净再取帧。pipe 两端非阻塞，写满也不会卡住采集。
+
+-  实验结果记录见 performance.md ，相关知识见 obsidian；
+  
+  code -> git : 
+  
+    ```
+     以上十个commit;
     ```
 
