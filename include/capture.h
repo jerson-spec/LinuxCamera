@@ -36,10 +36,17 @@ typedef struct {
 	int width;
 	int height;
 
+	/* 一块内部 RGB 帧：线程转换到这里，主线程 capture_copy() 拷走 */
+	unsigned char *frame;
+	size_t frame_bytes;
+	unsigned long frame_seq;	/* 每转换一帧 +1 */
+	unsigned long copied_seq;	/* 上一次 capture_copy 拷走的 seq */
+	double conv_ms;			/* 最近一帧转换耗时 */
+
 	int have_seq;			/* 是否已经收过第一帧的 sequence */
 	unsigned long last_seq;
-	unsigned long produced;		/* 成功 DQBUF 的帧数 */
-	unsigned long dropped;		/* 按 sequence 跳号累计 */
+	unsigned long produced;		/* 成功 DQBUF 并转换的帧数 */
+	unsigned long dropped;		/* 按 sequence 跳号 + 短帧累计 */
 } capture_t;
 
 /* 返回 0 成功；-1 创建线程失败。要求 cam 已经 streaming */
@@ -59,5 +66,14 @@ void capture_resume(capture_t *cap);
 unsigned long capture_produced(capture_t *cap);
 unsigned long capture_dropped(capture_t *cap);
 int  capture_has_error(capture_t *cap);
+
+/* 把最新一帧拷到 dst；没新帧返回 0，有则返回 1 */
+int  capture_copy(capture_t *cap, unsigned char *dst, size_t dst_len);
+
+/* 只有采集线程暂停之后才能调：按新分辨率重分配内部帧 */
+int  capture_resize(capture_t *cap, int w, int h);
+
+/* 最近一帧的转换耗时，ms */
+double capture_conv_ms(capture_t *cap);
 
 #endif

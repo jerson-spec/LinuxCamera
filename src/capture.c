@@ -11,6 +11,7 @@
  *   3. 暂停超时要回滚 pause_req。
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
@@ -19,6 +20,7 @@
 #include <linux/videodev2.h>
 
 #include "capture.h"
+#include "yuyv.h"
 #include "log.h"
 
 #define CAPTURE_PAUSE_TIMEOUT_MS	2000
@@ -41,9 +43,7 @@ static void capture_set_error(capture_t *cap)
 }
 
 /*
- * 线程主体。
- * 第 3 步会在 DQBUF 和 QBUF 之间插 YUYV 转换，并把结果放进 RGB 环；
- * 暂停检查的位置和现在一样，不用改。
+ * 线程主体
  */
 static void *capture_thread(void *arg)
 {
@@ -53,6 +53,7 @@ static void *capture_thread(void *arg)
 	for (;;) {
 		struct pollfd pfd;
 		struct v4l2_buffer buf;
+		long long t_conv;
 		int run, pr;
 
 		pthread_mutex_lock(&cap->lock);
@@ -99,7 +100,7 @@ static void *capture_thread(void *arg)
 		if (!(pfd.revents & POLLIN))
 			continue;
 
-		/* 3. 取一帧：统计完立刻还回去，让驱动继续采 */
+		/* 3. 取一帧 */
 		if (camera_dequeue(cam, &buf) < 0) {
 			if (errno == EAGAIN)
 				continue;
@@ -108,11 +109,40 @@ static void *capture_thread(void *arg)
 			break;
 		}
 
+		/* 4. 短帧：还回去，记一次丢帧 */
+		if (buf.bytesused <
+		    (unsigned int)(cap->width * cap->height * 2)) {
+			LOG_WARN("capture: short frame %u", buf.bytesused);
+			pthread_mutex_lock(&cap->lock);
+			cap->dropped++;
+			pthread_mutex_unlock(&cap->lock);
+			camera_queue(cam, &buf);
+			continue;
+		}
+
+		/*
+		 * 5. 转换到内部帧，再归还 buffer。
+		 * 转换期间持锁，主线程的 capture_copy() 会等这一下（约 14ms）；
+		 * 15fps 下每帧预算 66ms，这个等待可以接受。
+		 */
 		pthread_mutex_lock(&cap->lock);
+
 		if (cap->have_seq && buf.sequence > cap->last_seq + 1)
 			cap->dropped += buf.sequence - cap->last_seq - 1;
 		cap->have_seq = 1;
 		cap->last_seq = buf.sequence;
+
+		t_conv = now_ms();
+		if (yuyv_to_rgb(cam->mem[buf.index], cap->frame,
+		                cap->width, cap->height) < 0) {
+			pthread_mutex_unlock(&cap->lock);
+			LOG_ERROR("capture: yuyv_to_rgb failed");
+			camera_queue(cam, &buf);
+			capture_set_error(cap);
+			break;
+		}
+		cap->conv_ms = (double)(now_ms() - t_conv);
+		cap->frame_seq++;
 		cap->produced++;
 		pthread_mutex_unlock(&cap->lock);
 
@@ -141,13 +171,26 @@ int capture_start(capture_t *cap, camera_t *cam, app_config_t *cfg,
 	cap->height = h;
 	cap->run = 1;
 
+	cap->frame_bytes = (size_t)w * (size_t)h * 3;
+	cap->frame = malloc(cap->frame_bytes);
+	if (cap->frame == NULL) {
+		LOG_ERROR("capture: malloc frame (%lu bytes) failed",
+		          (unsigned long)cap->frame_bytes);
+		return -1;
+	}
+	memset(cap->frame, 0, cap->frame_bytes);
+
 	if (pthread_mutex_init(&cap->lock, NULL) != 0) {
 		LOG_ERROR("capture: mutex_init failed");
+		free(cap->frame);
+		cap->frame = NULL;
 		return -1;
 	}
 	if (pthread_cond_init(&cap->cond, NULL) != 0) {
 		LOG_ERROR("capture: cond_init failed");
 		pthread_mutex_destroy(&cap->lock);
+		free(cap->frame);
+		cap->frame = NULL;
 		return -1;
 	}
 
@@ -155,6 +198,8 @@ int capture_start(capture_t *cap, camera_t *cam, app_config_t *cfg,
 		LOG_ERROR("capture: pthread_create failed");
 		pthread_cond_destroy(&cap->cond);
 		pthread_mutex_destroy(&cap->lock);
+		free(cap->frame);
+		cap->frame = NULL;
 		return -1;
 	}
 
@@ -181,6 +226,10 @@ void capture_stop(capture_t *cap)
 
 	pthread_cond_destroy(&cap->cond);
 	pthread_mutex_destroy(&cap->lock);
+
+	free(cap->frame);
+	cap->frame = NULL;
+	cap->frame_bytes = 0;
 
 	LOG_INFO("capture: thread stopped (frames=%lu, dropped=%lu)",
 	         cap->produced, cap->dropped);
@@ -306,6 +355,78 @@ int capture_has_error(capture_t *cap)
 
 	pthread_mutex_lock(&cap->lock);
 	v = cap->err;
+	pthread_mutex_unlock(&cap->lock);
+
+	return v;
+}
+
+int capture_copy(capture_t *cap, unsigned char *dst, size_t dst_len)
+{
+	size_t n;
+	int got = 0;
+
+	if (cap == NULL || dst == NULL || !cap->thread_started)
+		return 0;
+
+	pthread_mutex_lock(&cap->lock);
+
+	if (cap->frame != NULL && cap->frame_seq != cap->copied_seq) {
+		n = (cap->frame_bytes < dst_len) ? cap->frame_bytes : dst_len;
+		memcpy(dst, cap->frame, n);
+		cap->copied_seq = cap->frame_seq;
+		got = 1;
+	}
+
+	pthread_mutex_unlock(&cap->lock);
+
+	return got;
+}
+
+int capture_resize(capture_t *cap, int w, int h)
+{
+	unsigned char *nf;
+	size_t bytes;
+
+	if (cap == NULL || w <= 0 || h <= 0)
+		return -1;
+
+	bytes = (size_t)w * (size_t)h * 3;
+	nf = malloc(bytes);
+	if (nf == NULL) {
+		LOG_ERROR("capture: resize malloc (%lu bytes) failed",
+		          (unsigned long)bytes);
+		return -1;
+	}
+	memset(nf, 0, bytes);
+
+	pthread_mutex_lock(&cap->lock);
+	free(cap->frame);
+	cap->frame = nf;
+	cap->frame_bytes = bytes;
+	cap->width = w;
+	cap->height = h;
+	/* 旧内容作废：把两个 seq 对齐，避免主线程拷到上一次分辨率的帧 */
+	cap->frame_seq++;
+	cap->copied_seq = cap->frame_seq;
+	pthread_mutex_unlock(&cap->lock);
+
+	LOG_INFO("capture: resized to %dx%d", w, h);
+
+	return 0;
+}
+
+double capture_conv_ms(capture_t *cap)
+{
+	double v;
+
+	if (cap == NULL)
+		return 0.0;
+
+	if (!cap->thread_started)
+		return cap->conv_ms;
+
+	pthread_mutex_lock(&cap->lock);
+	v = cap->conv_ms;
 	pthread_mutex_unlock(&cap->lock);
 
 	return v;

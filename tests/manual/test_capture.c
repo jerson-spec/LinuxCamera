@@ -18,6 +18,7 @@
 
 #include "capture.h"
 #include "camera.h"
+#include "yuyv.h"
 
 static long long now_ms(void)
 {
@@ -47,6 +48,16 @@ int main(void)
 		return -1;
 	}
 	(void)camera_set_fps(&cam, 1, 30);
+
+	/* 采集线程现在会做 YUYV→RGB，先把 FULL/LIMIT 定下来 */
+	{
+		app_config_t trans_cfg;
+
+		memset(&trans_cfg, 0, sizeof(trans_cfg));
+		snprintf(trans_cfg.trans_range, sizeof(trans_cfg.trans_range),
+		         "FULL");
+		Is_full_range(&trans_cfg);
+	}
 
 	if (camera_start(&cam, 4) < 0) {
 		fprintf(stderr, "camera_start failed\n");
