@@ -1,4 +1,8 @@
 build*/
+
+# Buildroot 集成文本存档（不是构建产物）
+!buildroot/
+
 stage/
 
 # 运行产物
@@ -27,6 +31,18 @@ linuxcamera_memo.md
 *.dts
 *.dtb
 *.dtsi
+
+# Buildroot 产物 / 镜像（只留在构建目录，不进仓库）
+*.img
+*.img.gz
+*.img.bz2
+*.ext2
+*.ext4
+*.cpio
+*.cpio.gz
+rootfs.*
+zImage
+u-boot-dtb.imx
 
 # thread 练习中间文件
 src/thread/thread_*.c
