@@ -2,7 +2,7 @@
 
 基于 i.MX6ULL + Linux V4L2 的相机项目。
 
-> **当前状态：v1.5（能联网看）+ W8–W9 驱动完成 + v2.0 分层/线程化完成**
+> **当前状态：v1.5（能联网看）+ W8–W9 驱动完成 + v2.0 分层/线程化完成 + Buildroot 镜像跑通**
 >
 > 已实现：
 > - V4L2 MMAP 采集、格式/分辨率枚举、MJPEG 保存 JPEG
@@ -22,13 +22,14 @@
 > - **自动亮度：环境光暗则屏暗，亮则屏亮**
 > - **锁定触摸屏：右侧 `LOCK/OPEN` 图标，上锁后点屏幕不再拍照/切分辨率**
 > - **设置页：调频策略、亮屏时长，点 OK 生效、点 BACK 取消**
+> - **Buildroot 镜像：开机自启相机，POKY/网络/按键已修复；当前镜像 1.5 GB，待精简**
 >
 > 尚未实现：
 > - 缩放（放大/缩小）
 > - 本地预览和网页推流同时进行（摄像头同一时刻只能一种格式）
 > - 相册 / Web 管理
 > - 多客户端、鉴权、HTTPS（v2.0）
-> - 开机自启 / 看门狗 / Buildroot 精简（v2.0）
+> - 看门狗 / Buildroot 精简（v2.0）
 >
 
 ---
@@ -333,6 +334,7 @@ LinuxCamera/
 ├── docs/
 │   ├── architecture.md
 │   ├── board.md
+│   ├── buildroot.md
 │   ├── driver.md
 │   ├── roadmap.md
 │   ├── handoff.md
@@ -824,6 +826,12 @@ p lcd_var_screeninfo_t
 20. 没有缩放、没有单元测试/CI；设置只存内存，重启回默认（NEVER + 当前 governor）；
 21. 采集线程转换时持锁约 14ms，主线程拷帧要等，`draw` 指标因此从 8.6ms 变成约 20ms（口径变化）；
 22. 线程版 RSS 比单线程多约 1.44MB（内部 RGB 帧）；640×480@30 下 conv+draw 已贴近 33ms 预算。
+23. Buildroot 镜像当前约 1.5 GB（rootfs.ext2 500 MB，分区 1000M/1500M/500M），待精简；
+24. 当前镜像启动到相机偏慢；首次启动会做 rootfs 扩容（500M → 1.5G）；
+25. 新内核下 eth0 才有 PHY，eth1 打不开；网络使用 eth0 静态 `192.168.10.50/24`；
+26. Buildroot 镜像有 OpenSSH/telnet（root 空密码），没有 adbd；部署走串口/SSH；
+27. 相机 stop/start 路径偶发 `vunmap_page_range` 警告，尚未解决；
+28. 内核没有做裁剪，Buildroot 自定义文件（overlay/patch/defconfig/genimage.cfg）文本已归档在 buildroot/，实际构建仍在 VM 的 SDK 树里。
 
 ---
 
@@ -890,26 +898,30 @@ p lcd_var_screeninfo_t
 - [ ] 单元测试
 - [ ] 多客户端 / 鉴权 / HTTPS
 - [ ] 本地预览 + 网页推流同时（先测 libjpeg-turbo 编解码开销）
-- [ ] Buildroot 精简镜像、开机自启、看门狗
+- [x] Buildroot 镜像跑通、开机自启相机（POKY/网络/按键已修）
+- [ ] Buildroot 精简镜像与启动时间
+- [ ] 看门狗
 - [ ] 内核/驱动方向：I2C/regmap、V4L2 深入
 
 ---
 
 ## 版本
 
-当前 `v1.5`（已打标签），W8–W9 驱动基本完成：
+当前 `v1.5`（已打标签），W8–W9 驱动完成，v2.0 的分层/采集线程与 Buildroot 镜像跑通：
 
 - 能演示：LCD 实时预览、触摸/按键拍照、分辨率轮换、OSD；浏览器打开
   `http://板子IP:8888/` 看连续画面、点“拍一张”；
 - 能演示：上下滑调亮度、遮住光感屏幕变暗、手电照变亮；
 - 能演示：自写 `hello_misc` 字符设备、`button_plat` 按键驱动、`ap3216c` 光感驱动；
 - 能演示：锁定屏、设置页（governor / 亮屏时长）、熄屏后触摸/按键唤醒；
-- 不能做：本地预览和网页推流同时、多客户端、缩放、相册/Web 管理、开机自启；
+- 能演示：Buildroot 镜像开机自启相机（当前镜像 1.5 GB，精简和看门狗待做）；
+- 不能做：本地预览和网页推流同时、多客户端、缩放、相册/Web 管理、看门狗；
 - 已知问题：见上面「已知限制」；
 - 构建/运行：见「构建」「运行」两节；
 - 数据：8 小时长跑见 `docs/performance.md` 的 2026-11-14 一节，
   网页延迟和 1 小时推流见 2026-11-20 一节；
 - 驱动细节：见 `docs/driver.md`。
+- Buildroot 过程、当前镜像和精简计划：见 `docs/buildroot.md`。
 
 ---
 

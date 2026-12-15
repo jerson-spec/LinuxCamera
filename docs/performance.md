@@ -778,6 +778,54 @@ RSS 从 6324 涨到 7840，多出来的正好是内部那一块 1.44MB RGB 帧�
 
 ---
 
+## 2026-12-15：Buildroot 首次镜像（启动/体积基线）
+
+这是“能启动”的第一版，不是精简版；数字只当基线，过程见 `docs/buildroot.md`。
+
+### 体积
+
+| 项 | 大小 |
+|---|---|
+| `100ask-imx6ull-pro-512d-systemv-v1.img` | 约 1.5 GB（1,574,962,176 字节；稀疏文件，`du` 实际约 152M） |
+| `rootfs.ext2` | 500 MB（实际文件；`file` 看到的是 ext4） |
+| `rootfs.ext4` | 指向 `rootfs.ext2` 的符号链接 |
+| `rootfs.tar` | 约 132 MB |
+| `zImage` | 约 7.6 MB |
+| `u-boot-dtb.imx` | 约 511 KB |
+| 分区表声明 | 1000M（空）/ 1500M rootfs / 500M userdata |
+
+2026-12-15 在板子上确认：`/proc/cmdline` 是
+`console=ttymxc0,115200 root=/dev/mmcblk1p2 rootwait rw`，`/proc/partitions` 是
+p1 / p2 / p3 = 1000M / 1500M / 500M。
+
+镜像是稀疏文件：逻辑大小约 1.5 GB，`du -h` 实际占盘 152M。`fdisk -l` 能看到
+1000M / 1500M / 500M 三块分区，但文件只写到 p2 中 `rootfs.ext2` 的末尾：
+p2 起始偏移 1,050,674,176 字节 + `rootfs.ext2` 524,288,000 字节 = 1,574,962,176 字节。
+p2 后面的 1000M 和 p3 的 500M 不在文件里；第一次启动的 `resize2fs` 把 500M 的 ext4
+扩到 p2 的 1500M。`rootfs.ext2` 虽然叫 ext2，实际内容是 ext4；`rootfs.ext4` 是它的
+符号链接。rootfs 里确实还保留大量相机不需要的包（pulseaudio、bluez、mosquitto、
+swupdate、gdb 等），但 1.5 GB 不是这些文件占的。MB 级精简方案见 `docs/buildroot.md` 第 4 节。
+
+### 启动
+
+从已有串口日志粗看：
+
+- 内核开始跑 init 在约 4 s；
+- 第一次烧写后的启动，`S99camera` 加载模块约在 34 s（首启还做了 rootfs 扩容和
+  SSH host key 生成）；
+- 后续某次启动的 `camera.log` 中，按键设备打开行在 14.9 s 左右；
+- 第一次启动的 rootfs 扩容（500M → 1.5G）本身约 3.4 s。
+
+### 没测的
+
+- 没有从“按下电源”到“相机第一帧”的秒表计时；
+- 没有记录每个 S 脚本的耗时，所以还不能准确判断缩短目标；
+- 没有精简版对比数据。
+
+下一步按 `docs/buildroot.md` 先量基线、再精简 rootfs/分区和服务，最后重新记这里的数据。
+
+---
+
 ## 可选优化项
 
 1. **转换直接写 framebuffer 行**：把 `yuyv_to_rgb()` 和 `lcd_write_line_rgb888()` 合成一遍，

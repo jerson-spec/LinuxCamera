@@ -169,6 +169,12 @@ static const unsigned int button_keycodes[] = {
   不要再取反；
 - 去抖只在“按下”沿做 20ms，松开沿不丢，避免只报按下不报松开；
 - `last_state` 防止重复上报；
+- 每个按键的 `last_jiffies` 必须在 probe 时初始化为当前 `jiffies`：
+  Linux 上电后 `jiffies` 初值是 `-300*HZ`（约 5 分钟后才回绕），如果
+  `last_jiffies` 初始为 0，前 5 分钟内
+  `time_before(jiffies, b->last_jiffies + msecs_to_jiffies(20))` 恒为真，
+  所有按下都会被当成“还在去抖窗口内”丢掉。典型现象是中断计数在涨、
+  `evbug` 没有事件、上电几分钟后突然恢复；
 - `devm_*` 负责卸载时释放，不需要手写 `remove()`。
 
 ### 4.4 用户态
@@ -205,6 +211,9 @@ button: 1 irq=... key=60
 - 驱动默认 `button-gpios` 里正好两个 GPIO；只写一个的话，第二个
   `devm_gpiod_get_index(..., 1, ...)` 会失败，probe 失败；
 - `gpio-keys` 必须 `disabled`，否则 GPIO 被占，probe 会 `-EBUSY`；
+- 不要改成“只按下降沿中断、每次中断直接上报 press + release”：松开沿/机械抖动
+  会被当成新的按下，表现为按一次切两回。必须保留读电平 + `last_state` 的
+  按下/松开状态机；
 - 板子上没有 `evtest`，可以用 `dmesg` 里的 `evbug` 事件，或者
   `hexdump -C /dev/input/eventX` 粗看；
 - `lc_button.patch` 在 Windows 上生成时容易变成 UTF-16，`patch` 会报

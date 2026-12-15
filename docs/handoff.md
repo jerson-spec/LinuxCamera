@@ -4,12 +4,13 @@
 >
 > 推荐顺序：
 > 1. 本文（项目是什么、做到哪、怎么跑、下一步）
-> 2. `docs/driver.md`（W8–W9 驱动细节：hello_misc、button_plat、ap3216c）
-> 3. `docs/architecture.md`（模块、数据流、技术债）
-> 4. `docs/board.md`（板子、网络、部署、调试）
-> 5. `docs/roadmap.md`（版本计划、memo 里的产品想法）
-> 6. `docs/performance.md`（8 小时、1 小时推流、延迟数据）
-> 7. `README.md`（对外入口）
+> 2. `docs/buildroot.md`（当前 Buildroot 镜像：过程、路径、踩坑、精简/看门狗计划）
+> 3. `docs/driver.md`（W8–W9 驱动细节：hello_misc、button_plat、ap3216c）
+> 4. `docs/architecture.md`（模块、数据流、技术债）
+> 5. `docs/board.md`（板子、网络、部署、调试）
+> 6. `docs/roadmap.md`（版本计划、memo 里的产品想法）
+> 7. `docs/performance.md`（8 小时、1 小时推流、延迟数据）
+> 8. `README.md`（对外入口）
 >
 > `docs/debug-log.md` 是用户自己维护的踩坑记录，**不要改它**。
 
@@ -20,26 +21,30 @@
 | 项目 | 当前值 |
 |---|---|
 | 项目 | i.MX6ULL Linux 相机（本地 + 网页） |
-| 当前阶段 | **v1.5 已打标签；W8–W9 驱动完成；M1 收口；v2.0 分层 + 线程化完成** |
+| 当前阶段 | **v2.0 开发中：分层 + 线程化完成；Buildroot 镜像已跑通（自启/网络/按键已修）；镜像精简与看门狗待做** |
 | 应用层 | 预览 + 触摸 + 按键 + OSD + 拍照 + HTTP 推流；背光/自动亮度/锁定屏/设置页；采集线程 |
 | 驱动层 | 已完成 `hello_misc`、`button_plat`、`ap3216c`（IIO 光感） |
 | 语言 | C（用户态），C（内核模块） |
 | 采集 | V4L2 MMAP，4 buffer，采集线程独占相机，主线程 `capture_copy` 拷贝 |
 | 显示 | `/dev/fb0`，1024×600，32bpp，双缓冲 + letterbox |
 | 摄像头 | `/dev/video1`，800×600@15 / 640×480@30 / 352×288@30 |
+| 内核镜像 | 100ask Linux 4.9.88 BSP（Buildroot 构建）+ DTS 补丁；未做内核裁剪/移植 |
 | 触摸 | `goodix-ts`，`/dev/input/event1`（按名字找，不写死） |
 | 按键 | KEY1=GPIO5_1→`KEY_F1`拍照；KEY2=GPIO4_14→`KEY_F2`切分辨率 |
 | 背光 | `/sys/class/backlight/backlight/`，`max_brightness = 8` |
 | 光感 | AP3216C，I2C `0x1e`，总线 `21a0000.i2c`（`/dev/i2c-0`） |
 | 板子 IP | `192.168.10.50`（USB 转网口直连 PC） |
 | HTTP | `/`、`/snapshot.jpg`、`/stream`，端口 8888 |
-| 当前标签 | `v1.0`、`v1.5`，以及若干里程碑标签；HEAD 见 `git log --oneline -3` |
-| 下一步 | Buildroot 精简 + 开机自启 + 看门狗；相册/Web 管理往后排 |
+| 当前分支 | `buildroot`（基于 master），HEAD 见 `git log --oneline -3`；按键修复与 Buildroot 文档以最近提交为准 |
+| 当前标签 | `v1.0`、`v1.5`、`threading-milestone` 等；Buildroot 里程碑标签待打，`v2.0` 未发布 |
+| 当前镜像 | Buildroot 自制 rootfs，开机自启；镜像约 1.5 GB（稀疏文件，实际占盘约 152 MB）、rootfs.ext2 500 MB（ext4，rootfs.ext4 为符号链接）；启动偏慢，待精简 |
+| 下一步 | Buildroot 精简与启动时间优化 → 看门狗 → 单元测试/发布；相册/Web 管理往后排 |
 
 一句话：
 
-> **v1.5 已经能演示：LCD 预览、触摸/按键拍照、切分辨率，浏览器看 MJPEG 流；
-> 现在按键、背光、光感都通过自写驱动接进来了，屏幕会跟着环境光调亮度。**
+> **v2.0 分层/线程化完成；Buildroot 镜像已经能开机自启相机，
+> POKY、网络、按键问题都已修掉。下一步是把 1.5 GB 镜像和启动时间压下来，
+> 再加看门狗，然后才发布 v2.0。**
 
 ---
 
@@ -202,8 +207,8 @@ ip link set eth0 up
 ip addr add 192.168.10.50/24 dev eth0
 ```
 
-持久化：Buildroot 没 ifupdown 时写 `/etc/init.d/S99network`；有 ifup 时写
-`/etc/network/interfaces`。细节见 `docs/board.md`。
+当前 Buildroot 镜像用 `/etc/network/interfaces` 配 eth0 静态地址；只有老镜像
+没有 ifup 时才写 `/etc/init.d/S99network`。细节见 `docs/board.md`。
 
 直连的副作用：板子关机时 USB 网卡 `NO-CARRIER`，VM 桥接网卡跟着断，正常。
 
@@ -354,12 +359,16 @@ button: 1 irq=... key=60
 ### 6.4 还没做
 
 - 相册 / Web 管理（M3）；
-- v2.0：线程化（本地预览 + 推流同时）、拆 `app.c`、单元测试、
-  Buildroot 精简 + 开机自启 + 看门狗。
+- v2.0：本地预览 + 推流同时、单元测试、Buildroot 精简 + 看门狗
+  （分层/线程化、Buildroot 镜像和开机自启已完成）。
 
 ---
 
 ## 7. 构建 / 部署 / 运行
+
+> 当前 Buildroot 镜像**没有 adbd**。下面 7.1/7.2 的 `adb` 命令适用于原厂镜像；
+> 现在的板子用串口，或网络起来后 `scp root@192.168.10.50:...`，
+> 镜像/模块/烧写的完整流程见 `docs/buildroot.md`。
 
 ### 7.1 用户态
 
@@ -509,15 +518,39 @@ tail -f soak/soak_*.log
 - 内核模块必须和板子内核版本/配置一致；
 - Windows 上生成 patch 注意 UTF-16。
 
+### Buildroot 镜像
+
+1. 当前镜像的 `.img` 是稀疏文件：逻辑大小约 1.5 GB、实际占盘约 152 MB；分区表声明
+   1000M（空）+ 1500M rootfs + 500M userdate，但文件只写到 p2 内 rootfs 末尾，
+   p2 尾部 1000M 和 p3 500M 不在文件里（板子 `/proc/cmdline` 是 `root=/dev/mmcblk1p2 rootwait rw`）。
+   `rootfs.ext2` 实际是 ext4，`rootfs.ext4` 是它的符号链接；详见 `docs/buildroot.md` 3.1。
+   删包不会自动清 target，要瘦身必须在新的 `O=` 目录干净构建；
+2. 启动偏慢：首次启动还会做 rootfs 扩容（500M → 1.5G）和 SSH host key 生成；
+   S99camera 排在所有服务之后。启动时间还没用秒表统一量过；
+3. 100ask 的 `savedefconfig` 在 `O=` 下会卡在 `grep "#include"`，不要用；
+   改完 `.config` 用 `cp` 覆盖自定义 defconfig；
+4. Buildroot 自定义文件（overlay、kernel patch、defconfig、genimage.cfg）文本已归档到本仓库
+   `buildroot/`（只文本，不含 `.ko`/可执行文件）；实际构建仍在 VM 的
+   `~/100ask_imx6ull-sdk/Buildroot_2020.02.x`，两边要同步；
+5. 新内核下 **eth0 才有 PHY**，eth1 `No such device`；旧 debug-log 里的 eth1 结论已过期；
+6. 新镜像有 OpenSSH/telnet，root 空密码；**没有 adbd**，部署走串口/SSH；
+7. 从板子 `adb pull` 的二进制会丢执行位，放进 overlay 前要 `chmod +x`；
+8. 如果按键模块只是 `scp` 热替换、没重建镜像，镜像里仍是旧模块（会双触发）；
+9. 相机 stop/start 路径偶发 `vunmap_page_range` 警告，尚未解决；
+10. 按键“前 5 分钟没反应”的根因是 `jiffies` 初值 `-300*HZ` + `last_jiffies=0`，
+    已在 probe 里初始化 `last_jiffies = jiffies` 修复；不要再改回“只按下降沿直接上报”。
+
 ---
 
 ## 10. 下一步
 
 ### 马上
 
-1. v2.0 分支合并回 master，打线程化里程碑标签；
-2. 板子上把完整演示再跑一遍：预览 → KEY1/KEY2 → 上滑/下滑 → 遮光/手电 →
-   点 `LOCK` 上锁 → 点 `SET` 改亮屏时长 → 等它熄屏 → 摸一下唤醒。
+按键核对、完整回归和 Buildroot 文本归档已在 2026-12-15 完成。接下来：
+
+1. 按 `docs/buildroot.md` 第 4 节做镜像精简和启动时间优化；
+2. 精简稳定后再做看门狗；
+3. 全部收口后合并回 master，打 `v2.0` 标签并补 release 文档。
 
 ### 产品侧（M3）
 
@@ -527,7 +560,8 @@ tail -f soak/soak_*.log
 ### v2.0 剩下的
 
 - 单元测试（`yuyv`、`config`、`autolight` 都能脱硬件测）；
-- Buildroot 精简 + 开机自启 + 看门狗（下一块要做的）；
+- Buildroot 精简镜像 + 启动时间优化；
+- 看门狗；
 - 再往后的多客户端/鉴权/HTTPS。
 
 线程化和分层已经完成；三槽环 + wake pipe 的设计留给双端预览，先做 libjpeg-turbo
@@ -555,14 +589,15 @@ tail -f soak/soak_*.log
 
 1. 读本文；
 2. `git status` / `git log --oneline -5` / `git tag -l`；
-3. 读 `docs/driver.md`、`docs/architecture.md`、`docs/board.md`、`docs/roadmap.md`；
-4. 确认 `camera.ini` 的 `format=YUYV`；
-5. 确认板子 IP、摄像头 800×600、LCD 1024×600；
-6. 构建用户态，上板跑 30 秒，确认 15fps、`DQbuf == Qbuf == Frames`、无 ERROR；
-7. 确认 `lsmod | grep button`、`dmesg | grep button` 有两行；
-8. 按 KEY1/KEY2，确认拍照/切分辨率；
-9. `insmod ap3216c.ko`，确认 `in_illuminance_input` 有值、遮住会降；
-10. 再开始相册/Web 管理或 v2.0。
+3. 读 `docs/buildroot.md`、`docs/driver.md`、`docs/architecture.md`、`docs/board.md`、`docs/roadmap.md`；
+4. 确认板子上的镜像状态：POKY 有没有、eth0 有没有 IP、相机能否自启、按键是否一次只触发一次；
+5. 确认 `camera.ini` 的 `format=YUYV`；
+6. 确认板子 IP、摄像头 800×600、LCD 1024×600；
+7. 构建用户态，上板跑 30 秒，确认 15fps、`DQbuf == Qbuf == Frames`、无 ERROR；
+8. 确认 `lsmod | grep button`、`dmesg | grep button` 有两行；
+9. 按 KEY1/KEY2，确认拍照/切分辨率；
+10. `insmod ap3216c.ko`，确认 `in_illuminance_input` 有值、遮住会降；
+11. 再按 `docs/buildroot.md` 做镜像精简/启动时间和看门狗。
 
 ---
 
@@ -572,6 +607,7 @@ tail -f soak/soak_*.log
 |---|---|
 | `README.md` | 对外入口、构建/运行、功能表 |
 | `docs/handoff.md` | 本文 |
+| `docs/buildroot.md` | Buildroot 镜像：过程、当前镜像、踩坑、精简/看门狗路线 |
 | `docs/driver.md` | W8–W9 驱动：hello_misc、button_plat、ap3216c、DTS、IIO |
 | `docs/refactor-v2.md` | v2.0 拆分：模块边界、依赖、验证 |
 | `docs/architecture.md` | 模块、数据流、技术债 |
@@ -586,6 +622,6 @@ tail -f soak/soak_*.log
 
 ## 14. 最后一句
 
-> **v1.5 已经能演示；按键、背光、光感都用自写驱动接进来了，
-> 产品侧的锁定屏和设置页也完成了。
-> 接下来是相册/Web 管理，最后才是 v2.0 的重构。**
+> **v2.0 的分层和采集线程已完成；Buildroot 镜像已经能开机自启相机，
+> POKY、网络、按键问题都已修掉。下一步是精简 1.5 GB 镜像、缩短启动时间、
+> 加看门狗，然后再做相册/Web 管理等 M3 功能。**

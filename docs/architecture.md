@@ -503,7 +503,7 @@ config_test          # 配置测试
 - 产品侧：锁定屏、设置页（governor / 亮屏时长）、熄屏唤醒；
 - 剩下相册/Web 管理，以及有余力再看 UVC/V4L2 内核代码。
 
-### v2.0 前要做的重构
+### v2.0 重构（已完成）
 
 - `test_camera_preview.c` 已经 900 行，把主循环拆到 `src/app.c`；
 - 显示部分抽到 `src/display.c`；
@@ -511,6 +511,12 @@ config_test          # 配置测试
 - 日志只在 main 初始化一次，`lcd.c` 不再碰日志；
 - 再拆 `app_config_t`，给 touch/OSD/http 加配置项；
 - 补单元测试（yuyv 转换、config 解析可以脱离硬件测）。
+
+分层、采集线程和这些拆分已经完成。2026-12-15 的当前状态：
+
+- Buildroot 镜像已跑通，开机自启、网络、按键问题已修；
+- 当前镜像是 1.5 GB，启动偏慢，内核 config 未裁剪；
+- 下一步是精简镜像/启动时间、看门狗，细节见 `docs/buildroot.md`。
 
 ---
 
