@@ -1,0 +1,3 @@
+#!/bin/sh
+# disabled: LinuxCamera uses the framebuffer
+exit 0

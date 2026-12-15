@@ -1,0 +1,16 @@
+#!/bin/sh
+case "$1" in
+start)
+    insmod /root/LinuxCamera/driver/button_plat.ko 2>/dev/null
+    insmod /root/LinuxCamera/driver/ap3216c.ko 2>/dev/null
+    killall psplash 2>/dev/null
+    sleep 1
+    cd /root/LinuxCamera || exit 0
+    mkdir -p images
+    ./test_camera_preview >/root/camera.out 2>&1 &
+    ;;
+stop)
+    killall test_camera_preview 2>/dev/null
+    ;;
+esac
+exit 0
