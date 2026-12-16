@@ -4,7 +4,7 @@
 >
 > 推荐顺序：
 > 1. 本文（项目是什么、做到哪、怎么跑、下一步）
-> 2. `docs/buildroot.md`（当前 Buildroot 镜像：过程、路径、踩坑、精简/看门狗计划）
+> 2. `docs/buildroot.md`（当前 Buildroot 镜像：过程、路径、精简结果、看门狗/后续计划）
 > 3. `docs/driver.md`（W8–W9 驱动细节：hello_misc、button_plat、ap3216c）
 > 4. `docs/architecture.md`（模块、数据流、技术债）
 > 5. `docs/board.md`（板子、网络、部署、调试）
@@ -21,14 +21,14 @@
 | 项目 | 当前值 |
 |---|---|
 | 项目 | i.MX6ULL Linux 相机（本地 + 网页） |
-| 当前阶段 | **v2.0 开发中：分层 + 线程化完成；Buildroot 镜像已跑通（自启/网络/按键已修）；镜像精简与看门狗待做** |
+| 当前阶段 | **v2.0 开发中：分层 + 线程化完成；Buildroot 精简第一版完成（镜像 134MiB，正常重启 9.07s）；看门狗和单元测试待做** |
 | 应用层 | 预览 + 触摸 + 按键 + OSD + 拍照 + HTTP 推流；背光/自动亮度/锁定屏/设置页；采集线程 |
 | 驱动层 | 已完成 `hello_misc`、`button_plat`、`ap3216c`（IIO 光感） |
 | 语言 | C（用户态），C（内核模块） |
 | 采集 | V4L2 MMAP，4 buffer，采集线程独占相机，主线程 `capture_copy` 拷贝 |
 | 显示 | `/dev/fb0`，1024×600，32bpp，双缓冲 + letterbox |
 | 摄像头 | `/dev/video1`，800×600@15 / 640×480@30 / 352×288@30 |
-| 内核镜像 | 100ask Linux 4.9.88 BSP（Buildroot 构建）+ DTS 补丁；未做内核裁剪/移植 |
+| 内核镜像 | 100ask Linux 4.9.88 BSP（Buildroot 构建）+ DTS 补丁；未做内核裁剪/移植（内核裁剪记为 v2.0 后待办） |
 | 触摸 | `goodix-ts`，`/dev/input/event1`（按名字找，不写死） |
 | 按键 | KEY1=GPIO5_1→`KEY_F1`拍照；KEY2=GPIO4_14→`KEY_F2`切分辨率 |
 | 背光 | `/sys/class/backlight/backlight/`，`max_brightness = 8` |
@@ -36,15 +36,15 @@
 | 板子 IP | `192.168.10.50`（USB 转网口直连 PC） |
 | HTTP | `/`、`/snapshot.jpg`、`/stream`，端口 8888 |
 | 当前分支 | `buildroot`（基于 master），HEAD 见 `git log --oneline -3`；按键修复与 Buildroot 文档以最近提交为准 |
-| 当前标签 | `v1.0`、`v1.5`、`threading-milestone` 等；Buildroot 里程碑标签待打，`v2.0` 未发布 |
-| 当前镜像 | Buildroot 自制 rootfs，开机自启；镜像约 1.5 GB（稀疏文件，实际占盘约 152 MB）、rootfs.ext2 500 MB（ext4，rootfs.ext4 为符号链接）；启动偏慢，待精简 |
-| 下一步 | Buildroot 精简与启动时间优化 → 看门狗 → 单元测试/发布；相册/Web 管理往后排 |
+| 当前标签 | `v1.0`、`v1.5`、`threading-milestone` 等；Buildroot 精简里程碑标签待打，`v2.0` 未发布 |
+| 当前镜像 | Buildroot 精简镜像 134 MiB（rootfs.ext2 128 MB，ext4；分区 p1 4M / p2 128M / p3 500M，p3 只在分区表）；正常重启 `camera_start` 9.07s（基线 14.65s），首次烧写启动 20.54s（含一次性 SSH host key 生成）；开机自启，回归通过 |
+| 下一步 | 看门狗 → 单元测试/`v2.0` 收尾 → `v2.0` 之后内核裁剪里程碑、启动链/演示模块清理；相册/Web 管理往后排 |
 
 一句话：
 
-> **v2.0 分层/线程化完成；Buildroot 镜像已经能开机自启相机，
-> POKY、网络、按键问题都已修掉。下一步是把 1.5 GB 镜像和启动时间压下来，
-> 再加看门狗，然后才发布 v2.0。**
+> **v2.0 分层/线程化完成；Buildroot 镜像已精简到 134 MiB，
+> 正常重启到相机进程 9.07s（基线 14.65s）；下一步做看门狗、单元测试，
+> 然后发布 v2.0。内核裁剪和启动链清理记在 v2.0 之后。**
 
 ---
 
@@ -61,7 +61,7 @@
 
 - 本地：预览、触摸、按键、光感、OSD 设置；
 - 远程：`/`、`/snapshot.jpg`、`/stream`；
-- 长期：开机自启、看门狗、Buildroot 精简。
+- 长期：开机自启、看门狗、单元测试、可维护性。
 
 ### 1.2 用户的工作方式（很重要）
 
@@ -359,8 +359,8 @@ button: 1 irq=... key=60
 ### 6.4 还没做
 
 - 相册 / Web 管理（M3）；
-- v2.0：本地预览 + 推流同时、单元测试、Buildroot 精简 + 看门狗
-  （分层/线程化、Buildroot 镜像和开机自启已完成）。
+- v2.0：本地预览 + 推流同时、单元测试、看门狗
+  （分层/线程化、Buildroot 精简/启动优化已完成）。
 
 ---
 
@@ -520,13 +520,14 @@ tail -f soak/soak_*.log
 
 ### Buildroot 镜像
 
-1. 当前镜像的 `.img` 是稀疏文件：逻辑大小约 1.5 GB、实际占盘约 152 MB；分区表声明
-   1000M（空）+ 1500M rootfs + 500M userdate，但文件只写到 p2 内 rootfs 末尾，
-   p2 尾部 1000M 和 p3 500M 不在文件里（板子 `/proc/cmdline` 是 `root=/dev/mmcblk1p2 rootwait rw`）。
-   `rootfs.ext2` 实际是 ext4，`rootfs.ext4` 是它的符号链接；详见 `docs/buildroot.md` 3.1。
-   删包不会自动清 target，要瘦身必须在新的 `O=` 目录干净构建；
-2. 启动偏慢：首次启动还会做 rootfs 扩容（500M → 1.5G）和 SSH host key 生成；
-   S99camera 排在所有服务之后。启动时间还没用秒表统一量过；
+1. 当前（精简第一版）镜像 134 MiB（rootfs.ext2 128 MB；分区 p1 4M / p2 128M / p3 500M，
+   p3 仍只在分区表、不在镜像文件里；镜像为稀疏文件，实际占盘约 72 MB）；板子
+   `/proc/cmdline` 仍是 `root=/dev/mmcblk1p2 rootwait rw`；`rootfs.ext2` 实际是 ext4，
+   `rootfs.ext4` 是符号链接。基线 `output-camera/`（1.5GB、rootfs 500M、1000M/1500M/500M）
+   保留作回退；删包不会自动清 target，要瘦身必须在新的 `O=` 目录干净构建；
+2. 启动优化第一版已完成：正常重启 `camera_start` 9.07s（基线 14.65s）；烧写后首次启动
+   20.54s（含一次性 SSH host key 生成）；不再做 rootfs 扩容；`S99camera` 仍排在最后，
+   脚本里还有 `sleep 1`，`S35resize` 仍运行但无事可做。还没测从上电到第一帧的秒表时间；
 3. 100ask 的 `savedefconfig` 在 `O=` 下会卡在 `grep "#include"`，不要用；
    改完 `.config` 用 `cp` 覆盖自定义 defconfig；
 4. Buildroot 自定义文件（overlay、kernel patch、defconfig、genimage.cfg）文本已归档到本仓库
@@ -546,10 +547,10 @@ tail -f soak/soak_*.log
 
 ### 马上
 
-按键核对、完整回归和 Buildroot 文本归档已在 2026-12-15 完成。接下来：
+2026-12-15 的按键核对/完整回归、2026-12-16 的 Buildroot 精简第一版都已完成。接下来：
 
-1. 按 `docs/buildroot.md` 第 4 节做镜像精简和启动时间优化；
-2. 精简稳定后再做看门狗；
+1. 看门狗（`imx2-wdt`；独立喂狗，`kill -9` 能复位，正常长跑不复位）；
+2. 单元测试（`yuyv`、`config`、`autolight`）和文档/README 收尾；
 3. 全部收口后合并回 master，打 `v2.0` 标签并补 release 文档。
 
 ### 产品侧（M3）
@@ -560,9 +561,22 @@ tail -f soak/soak_*.log
 ### v2.0 剩下的
 
 - 单元测试（`yuyv`、`config`、`autolight` 都能脱硬件测）；
-- Buildroot 精简镜像 + 启动时间优化；
 - 看门狗；
+- 设计文档和 release 收口；
 - 再往后的多客户端/鉴权/HTTPS。
+
+### v2.0 之后（2026-12-16 记）
+
+1. **内核裁剪里程碑**：详见 `docs/buildroot.md` 5.3。基于 100ask 4.9.88 BSP，用 kernel
+   config fragment 去掉不用的 Wi-Fi/蓝牙/音频/CAN/PPP/红外/未用文件系统等，保留
+   UVC/USB、V4L2、fb/LCD、pinctrl/GPIO、input、I2C、IIO、cpufreq、watchdog、eMMC/ext4、
+   串口和 DTS 补丁；重编 zImage/dtbs/modules（`button_plat.ko`、`ap3216c.ko` 必须重编），
+   重新回归并记录 zImage/模块/启动时间。目的是补“内核配置裁剪”经历，同时复测启动/体积；
+   这是内核裁剪，不是内核移植。
+2. **启动链和演示模块清理**：查清 U-Boot 的 `findtee` / `Unrecognized filesystem type`
+   （`bad CRC` 只在烧写后首启出现；后续可再审 env），去掉或移出 `S09modload` 加载的
+   ds18b20/dht11/irda 演示模块；可顺便评估把 `S99camera` 提前、缩短/去掉 `sleep 1`、
+   移除 `S35resize`、清理厂商 LVGL 示例和 `bluetooth` 脚本。每次一项，重新测启动。
 
 线程化和分层已经完成；三槽环 + wake pipe 的设计留给双端预览，先做 libjpeg-turbo
 编码实验再说，记录在 `docs/refactor-v2.md` 第 8 节。
@@ -597,7 +611,7 @@ tail -f soak/soak_*.log
 8. 确认 `lsmod | grep button`、`dmesg | grep button` 有两行；
 9. 按 KEY1/KEY2，确认拍照/切分辨率；
 10. `insmod ap3216c.ko`，确认 `in_illuminance_input` 有值、遮住会降；
-11. 再按 `docs/buildroot.md` 做镜像精简/启动时间和看门狗。
+11. 下一步看门狗；然后单元测试/v2.0 收口。内核裁剪和启动链清理见第 10 节（v2.0 之后）。
 
 ---
 
@@ -607,7 +621,7 @@ tail -f soak/soak_*.log
 |---|---|
 | `README.md` | 对外入口、构建/运行、功能表 |
 | `docs/handoff.md` | 本文 |
-| `docs/buildroot.md` | Buildroot 镜像：过程、当前镜像、踩坑、精简/看门狗路线 |
+| `docs/buildroot.md` | Buildroot 镜像：过程、当前镜像、踩坑、精简结果、看门狗/后续计划 |
 | `docs/driver.md` | W8–W9 驱动：hello_misc、button_plat、ap3216c、DTS、IIO |
 | `docs/refactor-v2.md` | v2.0 拆分：模块边界、依赖、验证 |
 | `docs/architecture.md` | 模块、数据流、技术债 |
@@ -622,6 +636,6 @@ tail -f soak/soak_*.log
 
 ## 14. 最后一句
 
-> **v2.0 的分层和采集线程已完成；Buildroot 镜像已经能开机自启相机，
-> POKY、网络、按键问题都已修掉。下一步是精简 1.5 GB 镜像、缩短启动时间、
-> 加看门狗，然后再做相册/Web 管理等 M3 功能。**
+> **v2.0 的分层和采集线程已完成；Buildroot 镜像已精简到 134 MiB，
+> 正常重启到相机进程 9.07s（基线 14.65s）；下一步做看门狗和单元测试，
+> 然后发 v2.0；内核裁剪/启动链清理和相册/Web 管理往后排。**

@@ -3,7 +3,7 @@
 > 本文记录当前开发板、设备节点、网络、工具链、构建、部署和调试方式。
 > 如果换了板子、SDK 或摄像头，先更新本文。
 >
-> 当前阶段：v2.0 分层/线程化完成；Buildroot 镜像已跑通（自启/网络/按键），待精简和看门狗。
+> 当前阶段：v2.0 分层/线程化完成；Buildroot 第一版精简完成（134MiB，正常重启 9.07s）；看门狗和单元测试待做。
 
 ---
 
@@ -36,9 +36,12 @@
 - 代码按实际分辨率做 letterbox 居中（W3 起）；
 - 铺满需要缩放，属于 v1.0 之后的事。
 
-当前 Buildroot 镜像的分区是 `1000M / 1500M / 500M`，rootfs 在 `/dev/mmcblk1p2`，
-第一次启动会把 500 MB 的 rootfs 扩到 1.5 GB；原厂镜像则是 `100M / 800M / 50M`。
-镜像大小、启动时间和精简计划见 `docs/buildroot.md`。
+当前 Buildroot 精简镜像的分区是 p1=4M（空）/ p2=128M（rootfs）/ p3=500M（userdate，
+只在分区表里，不在镜像文件末尾）；镜像 134 MiB（稀疏，实际占盘约 72 MB），
+rootfs.ext2 128M，rootfs 仍在 `/dev/mmcblk1p2`。rootfs 与 p2 同大小，首次启动不再扩容；
+原厂镜像则是 `100M / 800M / 50M`。正常重启 `camera_start` 约 9.07s（基线 14.65s），
+烧写后首次启动约 20.54s（含一次性 SSH host key 生成）。镜像大小、启动时间和后续计划见
+`docs/buildroot.md` 和 `docs/performance.md`。
 
 ### 1.1 网络连接
 

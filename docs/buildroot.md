@@ -1,18 +1,20 @@
 # Buildroot 镜像：过程、现状与精简路线
 
 > 2026-12-15：第一次把 LinuxCamera 做成自己的 Buildroot 镜像。
-> 新会话先读 `docs/handoff.md`，再读本文；本文记录当天的时间线、踩坑、
-> 当前镜像状态，以及精简镜像 / 启动时间 / 看门狗的计划。
+> 2026-12-16：第一轮精简完成（rootfs 128M、镜像 134MiB、正常重启 9.07s）。
+> 新会话先读 `docs/handoff.md`，再读本文；本文记录时间线、踩坑、
+> 当前镜像状态，以及看门狗 / 后续计划。
 
 ## 0. 一句话现状
 
 - 分支：`buildroot`，基于 master 的 `af3ed3b`；`threading-milestone` 已打到合并提交上；
 - 板子已经能跑 **自己构建的 Buildroot 镜像**：内核、设备树、U-Boot、rootfs 和镜像都是 Buildroot 出来的；
 - 开机自启已通（`/etc/init.d/S99camera`），POKY 动画、网络、按键的问题都已修掉；
-- 当前镜像 `100ask-imx6ull-pro-512d-systemv-v1.img` 约 1.5 GB（稀疏文件，实际占盘约 152 MB），
-  rootfs.ext2 500 MB（内容是 ext4，rootfs.ext4 是指向它的符号链接）；分区表声明
-  1000M / 1500M / 500M，但镜像文件只写到 p2 内 rootfs 的末尾（见 3.1）；启动到相机画面偏慢；
-  按键核对和完整回归已完成；**精简和看门狗还没做**；
+- 当前（2026-12-16 精简后）镜像 `100ask-imx6ull-pro-512d-systemv-v1.img` 为 134 MiB
+  （140,510,208 字节；稀疏文件，实际占盘约 72 MB），rootfs.ext2 128 MB（ext4，
+  rootfs.ext4 是指向它的符号链接）；分区表是 4M / 128M / 500M，p3 仍只在分区表里、
+  不在文件内（见 3.1）；正常重启到相机进程约 9.07s（基线 14.65s）；
+  **精简第一版已完成，看门狗和单元测试还没做**；
 - Buildroot 树里的集成改动（overlay、kernel patch、defconfig、genimage.cfg）文本已归档到
   本仓库 `buildroot/`（只文本，二进制不入库，路径对照见 `buildroot/README.md`）；实际构建
   仍在 VM 的 `~/100ask_imx6ull-sdk/Buildroot_2020.02.x`，两边要同步。
@@ -24,9 +26,9 @@
 | 开发板 | 100ask i.MX6ULL Pro（14x14 EVK，eMMC 启动） |
 | 原厂内核 | Linux 4.9.88，100ask 定制 |
 | Buildroot | `~/100ask_imx6ull-sdk/Buildroot_2020.02.x` |
-| 实际构建目录 | `output-camera/`（独立的 `O=` 目录，旧的原厂 `output/` 没动） |
+| 实际构建目录 | 当前精简用 `output-lite/`；基线 `output-camera/` 保留作回退（原厂 `output/` 没动） |
 | 目标 | 自建 rootfs + 开机自启 + 可控制/可精简的镜像 |
-| 这次没做的事 | 内核移植、内核裁剪（用的是 100ask 的 4.9.88 BSP + DTS 补丁，内核 config 没动） |
+| 还没做的内核工作 | 内核移植、内核裁剪（仍用 100ask 的 4.9.88 BSP + DTS 补丁；内核裁剪记在 5.3 的 v2.0 后待办） |
 
 这里说的**移植**是把内核/驱动适配到新的板子或 SoC；**裁剪**是通过内核 menuconfig
 去掉不用的驱动和子系统来减小 zImage、模块和启动时间。本项目板子已有 100ask 的
@@ -256,51 +258,75 @@ make KDIR=~/100ask_imx6ull-sdk/Buildroot_2020.02.x/output-camera/build/linux-ori
   `S50mosquitto`、`S98swupdate` 等服务还在；精简时要处理；
 - 镜像大、启动慢，见第 3、4 节。
 
+### 节点 7：精简 rootfs / 分区（2026-12-16）
+
+**操作**
+
+- 在 `output-lite/` 里做干净构建；关掉音频/ALSA/PulseAudio、BlueZ、WPA/IW/wireless-tools、
+  PPPD、Mesa3D/LLVM、SWUPDATE、Mosquitto、MJPG-Streamer、DBus、eudev hwdb、GDB 目标调试器
+  （保留 gdbserver）等；`STRACE`、OpenSSH、telnet 保留；
+- rootfs.ext2 `500M -> 128M`，genimage p1/p2 `1000M/1500M -> 4M/128M`，p3 仍为 500M；
+- overlay 增加 `S98swupdate` 的 `exit 0` 覆盖，禁用原厂 swupdate 服务。
+
+**结果**
+
+- `target/` 139M -> 67M，`rootfs.tar` ~132M -> ~67M，`rootfs.ext2` 500M -> 128M，
+  镜像 1.5GB -> 134MiB（实际占盘 72M）；
+- 烧写后首次启动 20.54s（含一次性 SSH host key 生成），正常重启 9.07s（基线 14.65s）；
+- 精简后快速回归（预览、KEY1/KEY2、触摸、HTTP `/`、`/snapshot.jpg`、`/stream`、SSH）通过；
+- 仍需处理：厂商 LVGL 示例文件、`S35resize`、`S99camera` 的 `sleep 1`、内核裁剪、
+  U-Boot `findtee`/`Unrecognized filesystem type`、`S09modload` 的演示模块（见 4.5/5.3）。
+
 ## 3. 当前镜像实际是什么样
 
-### 3.1 文件与分区
+### 3.1 文件与分区（2026-12-16 精简后）
 
 ```text
-output-camera/images/
+output-lite/images/
   zImage                                    ~7.6 MB
   100ask_imx6ull-14x14.dtb                  ~38 KB
-  rootfs.ext2                               500 MB（实际文件，内容是 ext4）
+  rootfs.ext2                               128 MB（134,217,728 字节；ext4；du 约 72 MB）
   rootfs.ext4                               -> rootfs.ext2（符号链接）
-  rootfs.tar                                ~132 MB
+  rootfs.tar                                ~67 MB
   u-boot-dtb.imx                            ~511 KB
-  bootfs.ext4                               16 MB（genimage 没用到）
-  100ask-imx6ull-pro-512d-systemv-v1.img    ~1.5 GB（1,574,962,176 字节；稀疏文件，实际占盘约 152 MB）
+  bootfs.ext4                               8.9 MB（genimage 没用到）
+  100ask-imx6ull-pro-512d-systemv-v1.img    134 MiB（140,510,208 字节；稀疏文件，实际占盘约 72 MB）
 ```
 
 `genimage.cfg` 的当前布局：
 
 ```text
 u-boot      offset 1024, 2M
-rootfs-1    1000M   没有 image（空分区）
-rootfs-2    1500M   image = rootfs.ext4
+rootfs-1    4M      没有 image（空分区）
+rootfs-2    128M    image = rootfs.ext4
 userdate    500M
 ```
 
 `/boot` 在 rootfs（rootfs-2）里，内核命令行是 `root=/dev/mmcblk1p2`（板子
 `/proc/cmdline` 实际是 `console=ttymxc0,115200 root=/dev/mmcblk1p2 rootwait rw`）。
-第一次启动时 rootfs 会从 500M 扩到 1500M（`resize2fs`）。
+rootfs.ext2 和 rootfs-2 都是 128M；2026-12-16 首次启动日志里 `resize2fs` 报
+`already 131072 (1k) blocks long. Nothing to do!`，不再扩容。p3（userdate）仍只在
+分区表里，镜像文件只到 p2 末尾。
 
-2026-12-15 核对镜像文件本身（VM 上 `stat` / `du` / `fdisk -l` / `file`）：
+2026-12-16 实测（VM 上 `stat` / `du` / `fdisk -l`）：
 
-- `.img` 是稀疏文件：逻辑大小 1,574,962,176 字节，`du -h` 只占约 152M；
-- `fdisk -l` 能看到 1000M / 1500M / 500M 的三块分区，但文件只写到 p2 中 `rootfs.ext2`
-  的末尾：p2 起始偏移 1,050,674,176 字节 + `rootfs.ext2` 524,288,000 字节 =
-  1,574,962,176 字节。也就是说 p2 后面的 1000M 和 p3 的 500M 不在镜像文件里，只在分区表里；
-- 板子 `/proc/partitions` 看到 p1 / p2 / p3 = 1000M / 1500M / 500M；首启 `resize2fs`
-  把 500M 的 ext4 扩到 p2 的 1500M；
+- 镜像逻辑大小 140,510,208 字节（134 MiB），`du -h` 约 72M；`rootfs.ext2`
+  134,217,728 字节（128 MiB），`du -h` 约 72M；
+- `fdisk -l` 的 p1 / p2 / p3 = 4M / 128M / 500M；p2 仍是第二个分区，p3 的 500M 不在
+  镜像文件里；
+- 基线 `output-camera/` 保留（镜像 1.5GB 逻辑、rootfs.ext2 500M、分区
+  1000M/1500M/500M），作为回退；当前精简镜像是 `output-lite/`；
 - `rootfs.ext2` 虽然叫 ext2，`file` 看到的是 ext4 文件系统数据；`rootfs.ext4` 是指向
   `rootfs.ext2` 的符号链接。
+- 当前镜像 sha256：`9132d49f95e13de0ec223e51d462bebcacaea64c8354421f732ec17a955ea958`。
 
 ### 3.2 overlay 里的文件
 
 `board/100ask/nxp-imx6ull/linuxcamera-overlay/`：
 
 ```text
+etc/init.d/S05lvgl             # 禁用原厂 LVGL 服务
+etc/init.d/S98swupdate         # 禁用原厂 swupdate 服务（swupdate 包已删）
 etc/init.d/S99camera
 etc/init.d/rcS                 # 厂商 rcS 去掉 psplash
 etc/network/interfaces         # eth0 static 192.168.10.50/24
@@ -351,21 +377,23 @@ sed '/psplash/d' board/100ask/nxp-imx6ull/rootfs-overlay/systemV/etc/init.d/rcS 
     > board/100ask/nxp-imx6ull/linuxcamera-overlay/etc/init.d/rcS
 ```
 
-### 3.3 启动过程观察
+### 3.3 启动过程观察（2026-12-16 精简版）
 
-板子启动时能看到的阶段：
+阶段：
 
 1. U-Boot 读 `u-boot-dtb.imx`，加载 `zImage` 和 dtb；
-2. 内核启动约 4 s 后开始跑 init；
-3. `S10udev`、`S35resize`、`S40network`、各种 `S50*`/`S98swupdate`；
-4. 最后 `S99camera` 加载模块并启动相机。
+2. 内核约 4.3s 时挂载 rootfs 并开始跑 init；
+3. 精简后不再有 `S30dbus`、`S50mosquitto`、`S50pulseaudio`、`S98swupdate`；
+   `S50sshd`、`S50telnet` 还在；`S35resize` 仍运行但 `resize2fs` 已无事可做；
+4. 最后 `S99camera` 加载两个模块并启动相机。
 
-已有日志中的时间（都不是用秒表统一测的，后面要重测）：
+正常重启的实测（从内核启动算，见 `docs/performance.md` 2026-12-16 一节）：
 
-- 第一次烧写后的启动日志里，`S99` 加载模块在 **约 34 s**（首次启动还有 SSH host key
-  生成和 rootfs 扩容）；
-- 后续启动的 `camera.log` 中 `button:` 行在 **约 14.9 s**；
-- 当前镜像里还包含大量无关服务和包，启动到相机的时间明显偏长。
+- rootfs 挂载约 4.28s，udev 完成约 6.66s，network 开始约 7.57s；
+- `S99camera` 加载 `button_plat` / `ap3216c` 约 7.94s；
+- `test_camera_preview` 进程创建在 **9.07s**（基线 14.65s）；
+- 烧写后第一次启动是 20.54s，多出来的主要是 `ssh-keygen` 生成 host key（一次性）；
+  第二次启动不再出现。
 
 ### 3.4 已经在 Buildroot 镜像上确认过的功能
 
@@ -374,6 +402,8 @@ sed '/psplash/d' board/100ask/nxp-imx6ull/rootfs-overlay/systemV/etc/init.d/rcS 
 - 触摸、滑动亮度、锁定、设置页；
 - 网络（eth0、静态 IP、ping / SSH 通道）；
 - 2026-12-15 已完成按键核对和完整回归：最终镜像中的按键模块正常，相机各功能正常。
+- 2026-12-16 精简版再次确认：摄像头预览、KEY1/KEY2、触摸、HTTP `/`、`/snapshot.jpg`、
+  `/stream`、SSH 都正常。
 
 ## 4. 精简镜像与启动时间
 
@@ -382,54 +412,72 @@ sed '/psplash/d' board/100ask/nxp-imx6ull/rootfs-overlay/systemV/etc/init.d/rcS 
 - **移植**：把内核适配到一块新板子/新 SoC。本项目用的就是 100ask 的 4.9.88 BSP，
   只打了 DTS 补丁（lc_button、ap3216c 等），所以**没有做内核移植**；
 - **裁剪**：通过内核 menuconfig 去掉不用的驱动/子系统，减小 zImage 和模块，
-  也让启动更干净。这次**没有做内核裁剪**，用的是 100ask 的 `100ask_imx6ull_defconfig`；
-- 内核裁剪对镜像体积的帮助不如 rootfs 大：zImage 现在约 7.6 MB，rootfs 是 500 MB；
-  启动时间的大头也在 rootfs 服务和首启流程。先把 rootfs/服务/分区搞定，再考虑内核裁剪。
+  也让启动更干净。目前**还没做内核裁剪**，用的是 100ask 的 `100ask_imx6ull_defconfig`；
+  这项工作放在 v2.0 之后，已记在 5.3 的待办里；
+- 内核裁剪对镜像体积的帮助不如 rootfs 大：zImage 约 7.6 MB，rootfs 精简前 500 MB、
+  精简后 128 MB；启动时间的大头也在 rootfs 服务和内核初始化。先把 rootfs/服务/分区
+  搞定，再考虑内核裁剪。
 
-### 4.2 当前 1.5 GB 是怎么来的
+### 4.2 精简前基线：1.5 GB 是怎么来的
+
+下面是 2026-12-15 的基线，保留作对比（当前结果见 3.1 和 4.3）：
 
 1. `genimage.cfg` 声明了 1000M（空）+ 1500M rootfs + 500M userdata，分区表合计约 3 GB；
-   但输出的 `.img` 是稀疏文件，只写到 p2 中 `rootfs.ext2` 的末尾（逻辑大小约 1.5 GB，
-   实际占盘约 152 MB），p2 尾部 1000M 和 p3 500M 不在文件里（见 3.1）；
-2. core 配置虽然有 326 个包的选项，但包含大量与相机无关的东西（pulseaudio、
-   bluez/alsa、gdb、strace、mosquitto、swupdate、openssh/telnet、dnsmasq、
-   modem-manager、dbus 等），rootfs 没有真正瘦身；
-3. 首次启动把 500M 的 ext4 扩到了 1.5G 分区，`resize2fs` 又吃了几秒。
+   但输出的 `.img` 是稀疏文件，只写到 p2 中 `rootfs.ext2` 的末尾（逻辑大小
+   1,574,962,176 字节，实际占盘约 152 MB）；p2 的 1000M 尾部和 p3 的 500M 都不在文件里。
+   p2 起始偏移 1,050,674,176 字节 + `rootfs.ext2` 524,288,000 字节 = 1,574,962,176 字节；
+2. core 配置包含大量与相机无关的东西（pulseaudio、bluez/alsa、gdb、mosquitto、
+   swupdate、dbus 等），target 139M；
+3. 第一次启动把 500M 的 ext4 扩到了 1.5G 分区，`resize2fs` 吃了几秒。
 
-### 4.3 MB 级别能不能做到
+### 4.3 精简结果（2026-12-16）
 
-可以，但要先把目标定清楚：
+第一轮已达到“百 MB 级镜像”目标：
 
-- **整机镜像 100–250 MB**：可以作为第一个目标，主要是裁剪 rootfs 包、
-  缩小 `BR2_TARGET_ROOTFS_EXT2_SIZE`、把 genimage 里空着的 1000M 分区缩小
-  （不要删掉它，rootfs 必须仍是第 2 个分区）；
-- **整个镜像 < 100 MB**：要看保留多少东西。保留 glibc、udev、SSH、内核模块的话
-  会更紧；需要进一步砍包、砍内核模块，甚至换 musl/squashfs，但不是当前最优先的事；
-- 当前镜像的逻辑大小约 1.5 GB，**不是 rootfs 真有 1.5 GB**：它等于 U-Boot 2M +
-  1000M 空 p1 的偏移 + p2 开头 500M 的 rootfs；分区表里另外声明的 p2 尾部 1000M
-  和 p3 500M 不在文件里。实际占盘只有约 152 MB（稀疏文件）。精简时要同时看
-  `fdisk -l` 的分区表和 `rootfs.ext2` 大小，不能只看 `.img` 的 `ls -l` 大小。
+| 项 | 精简前 | 精简后 |
+|---|---:|---:|
+| `target/` | 139M | 67M |
+| `rootfs.tar` | ~132M | ~67M |
+| `rootfs.ext2` | 500M | 128M |
+| 整机镜像 | 1.5GB 逻辑 / 152M 实际 | 134MiB 逻辑 / 72M 实际 |
+| 分区（p1/p2/p3） | 1000M / 1500M / 500M | 4M / 128M / 500M |
+
+- 关掉的包：音频/ALSA/PulseAudio、BlueZ、WPA/IW/wireless-tools、PPPD、Mesa3D/LLVM、
+  SWUPDATE、Mosquitto、MJPG-Streamer、DBus、eudev hwdb、GDB 目标调试器（保留 gdbserver）
+  等；`STRACE`、OpenSSH、telnet 保留；`S98swupdate` 用 overlay 禁用；
+- p3 仍是 500M，且只存在于分区表；rootfs.ext2 与 p2 都是 128M；
+- 正常重启 9.07s，烧写后首次启动 20.54s（含一次性 SSH host key 生成），详见 4.4 和
+  `docs/performance.md`；
+- 还能继续做：`/usr/share/lvgl` 的厂商示例文件、少量库/工具和内核裁剪；
+  进一步压体积前先评估是否值得再砍。
 
 另外要区分“压缩”和“精简”：把 `emmc.img` 直接 gzip 会小很多（大量空分区/空块），
-但解压后仍是 1.5 GB，启动时间不变，烧写工具也只认原始 img。真正要解决的是
+但解压后仍是同样大小，启动时间不变，烧写工具也只认原始 img。真正要解决的是
 rootfs 包、ext2 大小、分区声明和启动服务。
 
-### 4.4 启动时间能显著缩短吗
+### 4.4 启动时间：14.65s -> 9.07s
 
-可以，但不要期待和镜像体积同比例缩小。启动慢的主要来源：
+测的是从内核启动到 `test_camera_preview` 进程创建的 `camera_start`（不含 U-Boot）。
 
-- 首启的 rootfs 扩容（约 3.4 s，只发生一次）；
-- SSH 首次 host key 生成（只发生一次）；
-- 一堆不用的服务（蓝牙、pulseaudio、mosquitto、swupdate、dbus、modem-manager 等）；
-- S99camera 排在最后，所有服务都跑完才轮到相机；
-- rootfs 文件多、udev 冷插拔、模块加载。
+- 基线正常重启：14.65s；
+- 精简后正常重启（烧写后的第二次启动）：**9.07s**，快 5.58s（约 38%）；
+- 烧写后的第一次启动：20.54s，主要多了一次性的 `ssh-keygen: generating new host keys`；
+  这是新 rootfs 的一次性开销，第二次启动不再出现；
+- 精简后不再启动的服务：`S30dbus`、`S50mosquitto`、`S50pulseaudio`、`S98swupdate`；
+  `S50sshd` / `S50telnet` 保留。
 
-在没有实测基线前不要写“缩短到 X 秒”的目标；正确做法是先量：
-串口时间戳从内核第一条到 S99camera 启动（或第一帧预览）。
+还能继续优化的点（后续单独立项）：
+
+- `S99camera` 仍是最后一个，脚本里有 `sleep 1`；可评估提前到网络之后（例如
+  `S45camera`）并缩短/去掉 `sleep`；
+- `S35resize` 现在 `resize2fs` 无事可做，可以评估移除；
+- 内核 config 未裁剪；厂商 LVGL 示例、`S09modload` 演示模块还在；
+- U-Boot 的 `findtee`、`Unrecognized filesystem type` 仍在（`bad CRC` 只在烧写后
+  首次启动出现，第二次启动已消失）。
 
 ### 4.5 精简路线（建议按顺序）
 
-#### 第 0 步：留基线、量数据
+#### 第 0 步：留基线、量数据（2026-12-15 已完成）
 
 ```bash
 cd ~/100ask_imx6ull-sdk/Buildroot_2020.02.x
@@ -441,7 +489,7 @@ ls -lh output-camera/images/100ask-imx6ull-pro-512d-systemv-v1.img
 
 保存当前 img，真机上用串口记录启动时间；以后 slim 版要和它对比。
 
-#### 第 1 步：把当前配置/overlay/补丁固定下来（2026-12-15 已完成）
+#### 第 1 步：把当前配置/overlay/补丁固定下来（2026-12-15 首次归档；2026-12-16 已更新为精简配置）
 
 文本已归档到仓库 `buildroot/`（路径对照见 `buildroot/README.md`），只文本，二进制不入库。
 下面是最初的复制步骤；以后 Buildroot 树里有改动时按同样思路同步。
@@ -464,10 +512,11 @@ cp $BR/board/100ask/nxp-imx6ull/genimage.cfg buildroot/config/
 ```
 
 注意：overlay 里的二进制（`test_camera_preview`、`.ko`）**不要进仓库**；上面只拷文本。
-`100ask_imx6ull_pro_linuxcamera_defconfig` 和 `config.snapshot` 已在 2026-12-15 用当前
-`output-camera/.config` 同步；以后 Buildroot 树里改了配置，要按这个流程重新同步。
+`100ask_imx6ull_pro_linuxcamera_defconfig` 和 `config.snapshot` 已在 2026-12-16 用
+`output-lite/.config` 更新为精简配置；2026-12-15 的基线配置在 git 历史和 `output-camera/`
+里。以后 Buildroot 树里改了配置，要按这个流程重新同步。
 
-#### 第 2 步：做一个“瘦身 defconfig”
+#### 第 2 步：做一个“瘦身 defconfig”（2026-12-16 已完成）
 
 不要直接在现有 `output-camera/.config` 上关包然后继续用旧 target：Buildroot
 禁用包**不会自动删掉已装进 target 的文件**，镜像里会残留。正确做法是：
@@ -503,29 +552,41 @@ make O=output-lite -j"$(nproc)"        # 干净构建
 保留的底线：BusyBox、glibc、eudev（设备节点）、网络配置、内核对 UVC / fb / input /
 I2C / IIO / cpufreq / watchdog 的支持，以及 V4L2/按键/光感相关模块。
 
-#### 第 3 步：缩 rootfs.ext2 和 genimage 分区
+**结果（2026-12-16）**：在 `output-lite/` 干净构建，关掉上述与相机无关的包（保留
+OpenSSH/telnet、gdbserver、`STRACE`、eudev、网络配置等），target 139M -> 67M；
+`S30dbus`、`S50pulseaudio`、`S50mosquitto` 启动项消失。`S98swupdate` 不在包里，但原厂
+overlay 的脚本还在，已用同名 overlay 文件 `exit 0` 禁用。
+
+#### 第 3 步：缩 rootfs.ext2 和 genimage 分区（2026-12-16 已完成）
 
 1. 先看 target 实际大小，再把 `BR2_TARGET_ROOTFS_EXT2_SIZE` 从 **500M** 降到刚够用的值；
 2. 修改 `board/100ask/nxp-imx6ull/genimage.cfg`：
    - `u-boot` 偏移不要动；
    - **保持 rootfs 是第 2 个分区**，内核命令行 `root=/dev/mmcblk1p2` 和 U-Boot
      加载 `/boot` 的路径都和它关联；
-   - 当前那个 1000M 空 `rootfs-1` 没必要这么大，可以缩；`rootfs-2` 与 ext2 大小匹配；
-     `userdate` 按需要缩；
+   - 完成后：`rootfs-1` 缩到 4M，`rootfs-2` 与 ext2 都 128M，`userdate` 暂保留 500M；
    - 不要改分区顺序编号，先确认 U-Boot 的 boot script/env 仍然从 p2 读 `/boot`；
 3. 如果 ext2 大小和分区大小一致，首启就不需要 `resize2fs`；可以评估去掉 `S35resize`；
 4. 重新生成镜像时，会看到 `genimage.cfg` 里的 `no sub-section title/index for 'config'`
    提示，属正常；产物体积应随分区变小。
 
-#### 第 4 步：启动顺序和快启动
+**结果**：`BR2_TARGET_ROOTFS_EXT2_SIZE="128M"`，genimage p1=4M、p2=128M；p3 保持 500M。
+rootfs.ext2 与 p2 同大小，首启 `resize2fs` 无事可做；镜像 134MiB（p3 仍不在文件里）；
+`output-camera/` 保留为基线回退。
 
-- 精简包后，无关的 `S30dbus`、`S50pulseaudio`、`S50mosquitto`、`S98swupdate` 等会消失；
+#### 第 4 步：启动顺序和快启动（下一轮）
+
+- 精简包后，`S30dbus`、`S50pulseaudio`、`S50mosquitto`、`S98swupdate` 已不再启动
+  （2026-12-16 验证）；
 - 可以评估把 `S99camera` 提前到网络之后（例如 `S45camera`），让相机不再等所有服务。
   前提：`udev`、模块、fb、input、I2C 已就绪；网络可以先起来，相机绑定 0.0.0.0 即可；
 - 首启 SSH host key 生成只发生一次，后续启动不受影响；
-- 这些改动要和“精简包”一起测，别在同一个版本里混太多变量。
+- 下一轮只改启动顺序，不要同时再动包配置；每次一项并重测启动。
 
-#### 第 5 步：内核裁剪（可选，后做）
+#### 第 5 步：内核裁剪（v2.0 之后，已记待办）
+
+2026-12-16 记：放到 v2.0 完成之后再启动；目的是补“内核配置裁剪”经历，也顺便复测
+启动/体积。保持 4.9.88 BSP 可用，不把“内核裁剪”和“内核移植”混为一谈。
 
 - 用 kernel config fragment / `100ask_imx6ull_defconfig` 的派生配置关掉不用的：
   Wi-Fi/蓝牙/音频/CAN/红外/传感器/未用文件系统等；
@@ -534,12 +595,13 @@ I2C / IIO / cpufreq / watchdog 的支持，以及 V4L2/按键/光感相关模块
 - 内核裁剪后要重编 zImage/dtbs/modules 并重新打包；
 - 注意：内核改动会影响 `vermagic`，**`button_plat.ko`、`ap3216c.ko` 必须跟着重编**。
 
-#### 第 6 步：量化结果
+#### 第 6 步：量化结果（2026-12-16 第一版已完成）
 
-- 记录：img 大小、rootfs.ext2 大小、从串口上电到相机第一帧的时间；
-- 记录：启动日志中各个 S 脚本的时间点，找出新的耗时点；
-- 更新 `docs/performance.md` 和本文件；
-- 才考虑给 `v2.0` 打标签 / 写 release。
+第一版结果（2026-12-16）：target 139M -> 67M、rootfs.ext2 500M -> 128M、镜像
+1.5GB -> 134MiB；正常重启 `camera_start` 14.65s -> 9.07s（烧写后首启 20.54s，
+一次性 SSH host key 生成）。记录在 `docs/performance.md`。
+
+真正打 `v2.0` 标签前还要看看门狗和单元测试/收尾；内核裁剪放到之后。
 
 ### 4.6 是否必须“从头再 make”
 
@@ -552,7 +614,7 @@ I2C / IIO / cpufreq / watchdog 的支持，以及 V4L2/按键/光感相关模块
 
 ## 5. 看门狗和剩余任务
 
-### 5.1 看门狗（下一步之后）
+### 5.1 看门狗（下一步）
 
 - 内核已探测到 `imx2-wdt 20bc000.wdog`，默认超时约 60 s；设备是 `/dev/watchdog`；
 - 目标：应用挂掉或主循环停住，板子自动复位；
@@ -561,21 +623,33 @@ I2C / IIO / cpufreq / watchdog 的支持，以及 V4L2/按键/光感相关模块
   - 喂狗最好放在一个不会被长时间阻塞的地方（独立线程/守护进程，或采集线程主循环）；
   - `S99camera` 启动时打开 watchdog，退出时不要无意“magic close”关闭它；
   - 测试：`kill -9 test_camera_preview`，确认会在超时内复位；正常运行几小时不复位；
-- Buildroot 里可以用 BusyBox watchdog 或自写喂狗；先做最小可用版本，别和精简混在一起。
+- Buildroot 里可以用 BusyBox watchdog 或自写喂狗；先做最小可用版本，别和单元测试混在一起。
 
 ### 5.2 其余剩余项
 
-按键核对、完整回归和 Buildroot 文本归档已在 2026-12-15 完成，剩下的是：
+2026-12-15 的按键核对/完整回归/文本归档、2026-12-16 的第一轮精简和启动优化都已完成。
+剩下：
 
-1. 精简 rootfs / 分区 / 启动时间（第 4 节）；
-2. 看门狗（第 5.1 节）；
-3. 单元测试（`config`、`yuyv`、`autolight` 等）；CI 可选；
-4. 设计文档/README 收尾；发布 `v2.0`（先不发布，等镜像精简+看门狗）；
-5. 产品 M3：相册 / Web 管理、设置持久化（可选）；
-6. v2.0 之后的多客户端 / 鉴权 / HTTPS；
-7. 双端预览（先做 libjpeg-turbo 编解码实验；三槽环 + wake pipe 设计见
+1. 看门狗（第 5.1 节）；
+2. 单元测试（`config`、`yuyv`、`autolight` 等）；CI 可选；
+3. 设计文档/README 收尾；`v2.0` 收口（等看门狗+单元测试）；`v2.0` 标签/release 文档；
+4. 产品 M3：相册 / Web 管理、设置持久化（可选）；
+5. v2.0 之后的多客户端 / 鉴权 / HTTPS；
+6. 双端预览（先做 libjpeg-turbo 编解码实验；三槽环 + wake pipe 设计见
    `docs/refactor-v2.md` 第 8 节）；
-8. 未解决的 `vunmap_page_range` 警告（UVC stop/start 路径）单独查。
+7. 未解决的 `vunmap_page_range` 警告（UVC stop/start 路径）单独查。
+
+### 5.3 已记下的后续待办（2026-12-16）
+
+1. **内核裁剪里程碑（v2.0 之后）**：见 4.5 第 5 步；目标是补“内核配置裁剪”经历，
+   同时复查 zImage、模块和启动时间。保持 4.9.88 BSP 可用，不把“内核裁剪”和
+   “内核移植”混为一谈。
+2. **启动链和演示模块清理**：
+   - U-Boot 打印 `Error: "findtee" not defined` 和 `Unrecognized filesystem type`，
+     要查清 boot script/env，修掉或说明来源；`bad CRC` 只在烧写后首启出现，二次启动已消失；
+   - `S09modload` 加载的 ds18b20、dht11、irda 演示模块，评估从启动中去掉；
+   - 可一并评估 `S99camera` 提前、去掉/缩短 `sleep 1`、移除 `S35resize`、
+     清理厂商 LVGL 示例和 `bluetooth` 脚本。每次只做一项并重测启动。
 
 ## 6. 常用命令
 
@@ -585,19 +659,22 @@ I2C / IIO / cpufreq / watchdog 的支持，以及 V4L2/按键/光感相关模块
 cd ~/100ask_imx6ull-sdk/Buildroot_2020.02.x
 
 # 不要在现有 .config 上再用 savedefconfig（见节点 2）
-make O=output-camera -j"$(nproc)" > build-camera.log 2>&1
+make O=output-lite -j"$(nproc)" > build-lite.log 2>&1
 
 # 构建后检查
-tail -40 build-camera.log
-ls -lh output-camera/images/
+tail -40 build-lite.log
+ls -lh output-lite/images/
 ```
+
+`output-camera/` 是 2026-12-15 的基线回退，不要 `make clean` 它；当前精简镜像是
+`output-lite/`。
 
 ### 改 overlay 后
 
 ```bash
 BR=~/100ask_imx6ull-sdk/Buildroot_2020.02.x
-$BR/... # 按需修改 overlay
-make O=output-camera -j"$(nproc)"
+# 按需修改 overlay
+make O=output-lite -j"$(nproc)"
 ```
 
 Buildroot 每次都会重新执行 target-finalize/overlay 和 genimage；改 overlay 不需要重编包。
@@ -608,11 +685,15 @@ Buildroot 每次都会重新执行 target-finalize/overlay 和 genimage；改 ov
 ```bash
 cd ~/LinuxCamera/driver/button_plat
 make clean
-make KDIR=~/100ask_imx6ull-sdk/Buildroot_2020.02.x/output-camera/build/linux-origin_master \
-     CROSS_COMPILE=~/100ask_imx6ull-sdk/Buildroot_2020.02.x/output-camera/host/bin/arm-buildroot-linux-gnueabihf-
+make KDIR=~/100ask_imx6ull-sdk/Buildroot_2020.02.x/output-lite/build/linux-origin_master \
+     CROSS_COMPILE=~/100ask_imx6ull-sdk/Buildroot_2020.02.x/output-lite/host/bin/arm-buildroot-linux-gnueabihf-
 ```
 
 ### 烧写
+
+当前精简镜像在 `output-lite/images/` 下；`output-camera/images/` 里的是 2026-12-15 的
+基线回退。烧写时用当前镜像的 `100ask-imx6ull-pro-512d-systemv-v1.img` 和
+`u-boot-dtb.imx`。
 
 - 工具包：`D:\BaiduNetdiskDownload\02_100ask_imx6ull_pro_2022.08\02_开发工具\`
   下的 `100ask_imx6ull_pro开发板系统烧写工具_支持ADB.zip`（或同目录普通版）；
@@ -635,12 +716,13 @@ tail -20 /root/LinuxCamera/camera.log
 
 ## 7. 新会话接手前要做什么
 
-1. 按键核对、完整回归和 Buildroot 文本归档已在 2026-12-15 完成；接下来从精简/启动时间继续；
+1. 精简第一版、按键核对和完整回归已完成（2026-12-15/16）；下一步是做看门狗，然后单元测试/v2.0 收口；
 2. 如果 Buildroot 树里有新的 overlay/补丁/配置改动，按第 4.5 节第 1 步同步回仓库 `buildroot/`；
    只同步文本，镜像和 `.ko`/可执行文件不要进仓库；
 3. 更新 `docs/handoff.md`、`docs/roadmap.md`、`docs/performance.md` 的状态；
 4. `git status` 确认本仓库只包含源码/文档修改；
-5. 下一次清理时从 `output-lite` 新目录开始，保留 `output-camera` 当前可用镜像作为回退；
+5. 当前精简构建目录是 `output-lite/`，基线回退是 `output-camera/`；再做第二轮彻底精简时
+   另开新的 `O=` 目录，保留这两份；
 6. 新会话先读 `docs/handoff.md`，再读本文；VM 上的 Buildroot 目录和板子在串口/SSH 中都可能仍在，
    以现场状态为准。
 
@@ -653,7 +735,7 @@ tail -20 /root/LinuxCamera/camera.log
   `.gitignore` 可以放这个提交，也可以单独一个 `build: ignore image artifacts`；
 - Buildroot 的 overlay / kernel patch / defconfig / genimage.cfg 文本归档单独一个 commit；
   镜像、rootfs、zImage、dtb、u-boot-dtb.imx、`.ko`、可执行文件都不要进 git；
-- 当前只适合打里程碑标签，例如 `buildroot-image-milestone`，不要叫 `v2.0`；
-  `v2.0` 等精简、启动时间和看门狗都过了再打（完整回归已于 2026-12-15 通过）；
+- 精简里程碑可打 `buildroot-slim-milestone`；不要叫 `v2.0`。`v2.0` 等看门狗和
+  单元测试/收尾都过了再打（精简/启动优化和完整回归已完成）；
 - 二进制发布走 GitHub Releases / 网盘，release 资源用压缩包（如 `emmc.img.gz`），
   不要把 img 塞进 git 历史；发版前留 SHA256。

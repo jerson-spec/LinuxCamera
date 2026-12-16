@@ -826,6 +826,52 @@ swupdate、gdb 等），但 1.5 GB 不是这些文件占的。MB 级精简方案
 
 ---
 
+## 2026-12-16：Buildroot 精简第一版
+
+### 体积
+
+| 项 | 精简前 | 精简后 |
+|---|---:|---:|
+| `target/` | 139M | 67M |
+| `rootfs.tar` | ~132M | ~67M |
+| `rootfs.ext2` | 500M | 128M（134,217,728 字节；`du` 约 72M） |
+| `100ask-imx6ull-pro-512d-systemv-v1.img` | 约 1.5GB（1,574,962,176 字节；`du` 约 152M） | 134MiB（140,510,208 字节；`du` 约 72M） |
+| 分区表（p1/p2/p3） | 1000M / 1500M / 500M | 4M / 128M / 500M |
+
+- 当前镜像 `sha256 = 9132d49f95e13de0ec223e51d462bebcacaea64c8354421f732ec17a955ea958`。
+- p3（userdate，500M）仍只在分区表里，不在镜像文件里；p2 仍是第 2 个分区，
+  `root=/dev/mmcblk1p2` 不变。
+- `rootfs.ext2` 和 p2 都是 128M，首次启动 `resize2fs` 报
+  `already 131072 (1k) blocks long. Nothing to do!`，不再扩容。
+- 关掉的包：音频/ALSA/PulseAudio、BlueZ、WPA/IW/wireless-tools、PPPD、Mesa3D/LLVM、
+  SWUPDATE、Mosquitto、MJPG-Streamer、DBus、eudev hwdb、GDB 目标调试器（保留 gdbserver）
+  等；`STRACE`、OpenSSH、telnet 保留；`S98swupdate` 用 overlay 禁用。
+- 仍有少量可继续裁的库/工具和 `/usr/share/lvgl` 厂商示例；详见 `docs/buildroot.md` 4.3/5.3。
+
+### 启动
+
+测法：`/proc/<pid>/stat` 第 22 项除以 `CLK_TCK`，得到从内核启动到
+`test_camera_preview` 进程创建的时间（不含 U-Boot；CLK_TCK=100）。
+
+| 项 | 时间 |
+|---|---:|
+| 基线正常重启 | 14.65s |
+| 精简后正常重启 | **9.07s** |
+| 精简后烧写首次启动 | 20.54s（含一次性 SSH host key 生成） |
+
+- 正常重启时间线：rootfs 挂载约 4.28s，udev 完成约 6.66s，network 开始约 7.57s，
+  S99camera 加载模块约 7.94s，相机进程创建 9.07s。
+- 精简后 `S30dbus`、`S50pulseaudio`、`S50mosquitto`、`S98swupdate` 不再启动；
+  `S50sshd` / `S50telnet` 保留；S99camera 仍是最后一个，脚本里的 `sleep 1` 仍在，
+  `S35resize` 仍运行但无事可做。
+- 2026-12-16 功能回归（用户确认）：预览、KEY1/KEY2、触摸、HTTP `/`、`/snapshot.jpg`、
+  `/stream`、SSH 均正常。
+- 还没测：从按下电源到第一帧的秒表时间、内核裁剪或进一步精简后的对比。后续待办见
+  `docs/handoff.md` 第 10 节（内核裁剪里程碑、U-Boot `findtee`/`Unrecognized filesystem type`、
+  `S09modload` 演示模块清理）。
+
+---
+
 ## 可选优化项
 
 1. **转换直接写 framebuffer 行**：把 `yuyv_to_rgb()` 和 `lcd_write_line_rgb888()` 合成一遍，
