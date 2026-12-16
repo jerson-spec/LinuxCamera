@@ -806,8 +806,11 @@ yuyv: hoist chroma terms per pixel pair, inline clamp, drop memcpy (conv 25.9 ->
     ```
    以上两个commit;
     ```
-
-
+	```
+   tag: driver-light-milestone
+  ```
+	
+	
 
 #  [ UI ]——26_12_12
 
@@ -824,6 +827,10 @@ yuyv: hoist chroma terms per pixel pair, inline clamp, drop memcpy (conv 25.9 ->
     ```
      以上四个commit;
     ```
+	```
+	 tag: ui-settings-milestone
+	```
+
 
 
 
@@ -857,4 +864,607 @@ yuyv: hoist chroma terms per pixel pair, inline clamp, drop memcpy (conv 25.9 ->
     ```
      以上十个commit;
     ```
+	```
+	 tag: refactor-milestone
+	```
+	```
+	 tag: thread-skeleton-milestone
+	```
+	```
+	 tag: threading-milestone
+	```
 
+
+
+
+#   [ Buildroot ]——26_12_15
+
+- driver: initialize last_jiffies to fix button debounce lockout、docs: record Buildroot bring-up, image state, and slim plan、build: ignore Buildroot image artifacts、buildroot: add rootfs overlay, kernel patch, and image config；
+
+- 先看100ask提供的虚拟机上的SDK目录下都有什么，东西很全，Buildroot，busybox，工具链，Uboot，4-9.88 linux内核源码，很标准的目录结构，进Buildroot目录下查看，已经有很多.config文件，{且**`output/`**目录下：
+
+  ```
+  output/images/
+    100ask_imx6ull-14x14.dtb   bootfs.ext4   emmc.img
+    rootfs.ext4  rootfs.tar  zImage  u-boot-dtb.imx
+  ```
+
+  这说明 `Buildroot_2020.02.x` 这棵树 build 过，而且产物包括 **内核、dtb、U-Boot、bootfs、rootfs、emmc.img**，不是只有 rootfs。（关于以上各术语及各自区别联系见obsidian）}
+
+  找出对应于我板子的（pro,emmc）（前者显然知道，后者不确定问ai跑一个命令也能知道，这里中间去了解了一些 emmc，sd，NAAD，和以前学过的FLASH，RAM等术语的概念，前后串联起来记忆更深了，看来在项目中学习知识是最快的、记忆最深的路径，因为FLASH这些之前单纯记忆的概念如果这里没再接触的话早就记忆模糊了，具体见obsidian）config 文件，在其基础上修改，这是最直接的思路，省去我们从头利用 busybox 或 Buildroot 构建 rootfs 的路径，关键在于其中.config文件太多了，有..._core_defconfig ，..._qt5_defconfig，.config，不知道其各自作用所以不知道我能用哪个，后面让 ai 看，初始判断 qt5 这个是最合适的：
+
+  - **`core` 只是 rootfs 配置**：没有内核，也没有 U-Boot。拿它直接 `make all`，生成不了能启动的 `emmc.img`（genimage 需要 `u-boot-dtb.imx`，rootfs 里也没有 `/boot` 的内核和 dtb）；
+
+  - **`qt5` 是官方完整流程**：内核、U-Boot、rootfs、genimage 都包含内置，手册 `6.5.2` 的例子用的就是它；
+
+  - `.config` 是介于两者之间的东西：有内核、没有 U-Boot，包是全的。2024 年那套 `output/images` 就是用它构建的，`u-boot-dtb.imx` 是外面放进去的（或旧版本留下的）。
+
+    **不要直接用 `core` 或 `qt5` 原样编译，也不要运行 `make clean`（会丢失预置产物并需要重编 5–6 小时）。**
+
+  建议：
+
+    1. **以 `qt5` defconfig 为底**，因为它把内核、U-Boot、rootfs、镜像的完整流程都配好了，踩坑最少；
+
+    2. 新建一份自定义 defconfig
+
+       ```
+       configs/100ask_imx6ull_pro_camera_defconfig
+       ```
+
+       ，在干净输出目录 `O=output-camera`里构建：
+
+       - 关掉 Qt5、LVGL、myir HMI 以及 core 里没有的包（用下面 `comm` 命令能精确列出差集）；
+       - 保留内核和 U-Boot；
+
+    3. **内核 dts 补丁**用 `BR2_LINUX_KERNEL_PATCH` 打进去，只保留 `lc_button / ap3216c / key pinctrl / gpio-keys disabled` 这些项目需要的，**去掉 dht11**；
+
+    4. 自定义模块（`button_plat.ko`、`ap3216c.ko`）要针对 Buildroot 编译出的内核重新编译（手动页里也给了 `KERN_DIR=output/build/linux-origin_master`），并放进 overlay；
+
+    5. rootfs overlay 里放 `LinuxCamera/`、`config/*.ini`、`S99camera`；
+
+    另外需要注意：**`/boot` 在 rootfs 分区（mmcblk1p2）里**，手册明确确认了，不是独立分区；`bootfs.ext4` 是历史产物；
+
+  
+
+- 后面又发现：`core_defconfig` 并不是“没有内核配置”，它开头有这几行：
+     ```c
+      #include "100ask_imx6ull_Kernel.config"
+      #include "100ask_imx6ull_Bootloaders.config"
+      #include "systemV_core.config"
+      #include "Core_systemFilesystem.config"
+      #include "Hostutilities.config"
+     ```
+
+    也就是说，它是**一个“元配置”，真正的内容在 `configs/100ask/` 的分片里**
+
+    后面确定链路后决定改用 core 的方案（省去用 qt5 还要处理关闭额外的包）(但是需要注意 core 仍包含 `ALSA_UTILS`、`PULSEAUDIO`、`BLUEZ_ALSA`、`GDB` 等一批与相机无关的包，后面再精简)，更改方案：
+
+    - 用 **core defconfig** 作为基准（它本来就带内核、U-Boot、genimage 和 systemV 那套包）；
+
+    - 不碰原 `output/`，用独立目录 `O=output-camera` 从头编译，避免 `make clean` 把 2024 年那套预置产物清掉；
+
+    - 在自定义 defconfig 里加上：
+
+      `BR2_LINUX_KERNEL_PATCH` 指向我们生成的 dts 补丁（从内核树加上那 84 行差异，`ap3216c`/`lc_button` 才会出现在新 dtb 里，`dht11` 那个节点先带上无妨，后面可删）；
+
+【**于是动手**】：
+
+- 先 diff 生成 dts 补丁：
+
+    ```bash
+    cd ~/100ask_imx6ull-sdk/Buildroot_2020.02.x
+
+    mkdir -p board/100ask/nxp-imx6ull/linuxcamera
+    diff -u \
+      --label a/arch/arm/boot/dts/100ask_imx6ull-14x14.dts \
+      --label b/arch/arm/boot/dts/100ask_imx6ull-14x14.dts \
+      output/build/linux-origin_master/arch/arm/boot/dts/100ask_imx6ull-14x14.dts \
+      ~/100ask_imx6ull-sdk/Linux-4.9.88/arch/arm/boot/dts/100ask_imx6ull-14x14.dts \
+      > board/100ask/nxp-imx6ull/linuxcamera/0001-dts-lc-button-ap3216c.patch
+
+    git -C output/build/linux-origin_master apply --check \
+      "$PWD/board/100ask/nxp-imx6ull/linuxcamera/0001-dts-lc-button-ap3216c.patch" && echo PATCH_OK
+    ```
+
+- 再用独立目录加载 core 配置并挂补丁：
+
+    ```bash
+    make O=output-camera\
+    100ask_imx6ull_pro_ddr512m_systemV_core_defconfig
+    
+    sed -i \
+    's|^BR2_LINUX_KERNEL_PATCH=""|BR2_LINUX_KERNEL_PATCH="board/100ask/nxp-imx6ull/linuxcamera/0001-dts-lc-button-ap3216c.patch"|' output-camera/.config
+    make O=output-camera olddefconfig
+    grep '^BR2_LINUX_KERNEL_PATCH' output-camera/.config
+    
+     #存一份自定义配置
+    make O=output-camera savedefconfig\
+    BR2_DEFCONFIG=configs/100ask_imx6ull_pro_linuxcamera_defconfig
+    
+	```
+  （命令解释见 obsidian）
+
+ - 之后开编：
+    ```bash
+      nohup make O=output-camera -j"$(nproc)" > build-camera.log 2>&1 &
+      tail -f build-camera.log
+    ```
+
+【**遇到一些问题**】：
+
+- 执行到`grep "#include" > .split || true`后卡住不动——>>这行是 100ask 对 Buildroot 做的 `savedefconfig` 改造（用来处理带 `#include` 的 defconfig）在 `O=` 独立输出目录下漏传了文件名；grep 没有文件参数，就会一直等待标准输入，因此永远不会返回。——>>解决办法是用完整 `.config` 当 `defconfig` ，也能用；之后想重新加载它时，执行：
+    ```bash
+    make O=output-camera 100ask_imx6ull_pro_linuxcamera_defconfig
+    ```
+
+- `CMake Error at CMakeLists.txt:47 (cmake_minimum_required):  Compatibility with CMake < 3.5 has been removed from CMake.`——>>原因是 Ubuntu 里的 CMake 版本太新：CMake 4.x 移除了对 `cmake_minimum_required(VERSION < 3.5)` 的兼容，而 Buildroot 2020.02 里的旧包（libical）还在用 2.x 的写法。——>>解决办法是：
+
+  由于**系统 `/usr/bin/cmake` 是 3.x**（Ubuntu 20.04 默认就是 3.16）（4.x 这个版本是之前因为项目 Cmakelists 的需要 pip 装的）
+
+  让构建用系统的 cmake，不用 4.x：
+
+    ```bash
+      export PATH=/usr/bin:/bin:$PATH
+      which cmake
+      cmake --version          # 确认是 3.x
+    ```
+
+- 另外使用 `core` 配置时，必须手动启用 librsync（手册 6.5.1 提到过）——>>
+
+  ```bash
+  cd ~/100ask_imx6ull-sdk/Buildroot_2020.02.x
+  make O=output-camera menuconfig
+  ```
+
+    在 menuconfig 中按 `/` 搜索 `LIBRSYNC`，跳到对应位置后按空格启用，退出时保存。它会在 menuconfig 里自动带上所需依赖。退出后`grep -E '^BR2_PACKAGE_LIBRSYNC=' output-camera/.config `应该输出 `BR2_PACKAGE_LIBRSYNC=y`;
+
+【**之后等待编译完成**】（大概两到三个小时，取决于虚拟机配置）（看到`writing MBR`再检查 output-camera 目录就可以确认完成了，没自动退出的话ctrl + c手动退出）就可以烧写镜像到板子上了：
+
+- 100ask提供了烧录工具，十分方便（对应于手册，且官网也有视频教程），把 `output-camera/images/100ask-imx6ull-pro-512d-systemv-v1.img` 和`u-boot-dtb.imx`复制到烧写工具的 `files/` 目录，改名为 `emmc.img`。启动拨码切到 USB 模式（`X X OFF ON`），接上 OTG，上电，用工具“烧写整个系统”写 EMMC。烧完后拨回 EMMC 模式（`OFF OFF ON OFF`）再上电。
+
+- 这一次是全量构建，效果只是把我们改过的 dtb 并进了Buildroot（上电后dtb 里已经有 `lc_button`、`ap3216c@1e`、`gpio-keys`（disabled），说明 dts 补丁生效），只做了这一件事，镜像 1.5G，而如果单纯为了这个目的的话`adb push dtb /boot` 一条命令就完了，但我们走通了**全量编译**：工具链、内核、U-Boot、326 个包、rootfs、镜像。这一步是一次性的。之后加应用、加脚本、改 rootfs 都是增量的，不会再走几小时——前提是保留 `output-camera/`，不 `make clea`，所以是有价值的；
+
+- 之后添加自己的项目文件到板子上、新增`S99camera`启动脚本，然后在 `output-camera/.config` 里把 overlay 追加进去：
+
+    - 从当前板子拉程序、配置和模块：
+
+      ```bash
+        mkdir -p ~/lc-overlay/root/LinuxCamera/{config,driver} \
+                 ~/lc-overlay/etc/init.d ~/lc-overlay/etc/network
+      
+        adb pull /root/LinuxCamera/test_camera_preview ~/lc-overlay/root/LinuxCamera/
+        adb pull /root/LinuxCamera/config/camera.ini ~/lc-overlay/root/LinuxCamera/config/
+        adb pull /root/LinuxCamera/config/lcd.ini ~/lc-overlay/root/LinuxCamera/config/
+        adb pull /root/LinuxCamera/driver/button_plat.ko ~/lc-overlay/root/LinuxCamera/driver/
+        adb pull /root/LinuxCamera/driver/ap3216c.ko ~/lc-overlay/root/LinuxCamera/driver/
+      
+        modinfo ~/lc-overlay/root/LinuxCamera/driver/button_plat.ko | grep vermagic
+        modinfo ~/lc-overlay/root/LinuxCamera/driver/ap3216c.ko | grep vermagic
+      ```
+      
+      新内核的 vermagic 是：
+    
+        ```
+        4.9.88 SMP preempt mod_unload modversions ARMv7 p2v8
+        ```
+    
+    - 再写 overlay：
+    
+        ```shell
+        cat > ~/lc-overlay/etc/init.d/S99camera <<'EOF'
+        #!/bin/sh
+        case "$1" in
+        start)
+            insmod /root/LinuxCamera/driver/button_plat.ko 2>/dev/null
+            insmod /root/LinuxCamera/driver/ap3216c.ko 2>/dev/null
+            cd /root/LinuxCamera || exit 0
+            mkdir -p images
+            ./test_camera_preview >/root/camera.out 2>&1 &
+            ;;
+        stop)
+            killall test_camera_preview 2>/dev/null
+            ;;
+        esac
+        exit 0
+        EOF
+        chmod +x ~/lc-overlay/etc/init.d/S99camera
+        
+        cat > ~/lc-overlay/etc/network/interfaces <<'EOF'
+        auto lo
+        iface lo inet loopback
+        
+        auto eth0
+        iface eth0 inet static
+            address 192.168.10.50
+            netmask 255.255.255.0
+        EOF
+        ```
+    
+    - 然后放进 Buildroot 树并改配置：
+
+        ```bash
+        mkdir -p board/100ask/nxp-imx6ull/linuxcamera-overlay
+        cp -a ~/lc-overlay/. board/100ask/nxp-imx6ull/linuxcamera-overlay/
+        
+        sed -i 's|^BR2_ROOTFS_OVERLAY="board/100ask/nxp-imx6ull/rootfs-overlay/systemV"|BR2_ROOTFS_OVERLAY="board/100ask/nxp-imx6ull/rootfs-overlay/systemV board/100ask/nxp-imx6ull/linuxcamera-overlay"|' output-camera/.config
+        grep '^BR2_ROOTFS_OVERLAY=' output-camera/.config
+        ```
+    
+    - 改完执行增量构建：
+
+        ```bash
+        nohup make O=output-camera -j"$(nproc)" > build-camera.log 2>&1 &
+        tail -f build-camera.log
+        ```
+    
+        把新生成的 `output-camera/images/100ask-imx6ull-pro-512d-systemv-v1.img` 和`u-boot-dtb.imx `复制到烧写工具 `files/` 并改名为 `emmc.img`，USB 模式烧 EMMC，烧完切回 EMMC 启动；
+    
+    之后遇到几个问题：
+    
+    - **烧写失败**——把虚拟机先挂起，防止跟主机烧写程序抢串口；
+    
+    - **屏幕没有自动出画面**——>>相机程序没有执行权限，`adb pull` 出来的二进制默认是 `0644`，没有执行位。所以模块加载完、`cd` 完、`mkdir` 完，到启动程序这一步被系统拒绝。`camera.log` 不存在也是这个原因。——>>
+
+        ```bash
+        # 1. 给 overlay 里的程序加执行权限
+        chmod +x board/100ask/nxp-imx6ull/linuxcamera-overlay/root/LinuxCamera/test_camera_preview
+        
+        # 4. 增量重建
+        nohup make O=output-camera -j"$(nproc)" > build-camera.log 2>&1 &
+        
+        # 5. 编完后确认 target 里的权限也对了（Buildroot 的 rsync 会保留权限）
+        ls -l output-camera/target/root/LinuxCamera/test_camera_preview
+        ```
+    
+    - **板子网络连接有问题**——>> 接线与配置问题 ——>>
+    
+        ```shell
+        # 看哪个口真的有链路
+        for i in eth0 eth1; do
+            echo -n "$i carrier="; cat /sys/class/net/$i/carrier; echo
+        done
+        
+        # 现在是 eth1 还是 eth0 有 carrier，就用哪个；按 debug-log 应该是 eth1
+        ip link set eth1 up
+        ip addr add 192.168.10.50/24 dev eth1
+        ip addr show eth1
+        
+        # 手动 ifup 现在是否成功
+        /sbin/ifup -a; echo rc=$?
+        ```
+        
+        ——>>
+        
+    - 读取 `carrier` 报 `Invalid argument`，是因为接口处于 DOWN 状态，此时该文件不可读，并不表示没有网卡；
+    
+    - `ip link set eth1 up` 报 `No such device`，但 eth1 本身存在；这是接口 `open` 失败，驱动返回 ENODEV。因此 `eth1` 没有 PHY；
+    - 执行 `ip link set eth0 up` 时，内核打印出：
+    
+        ```
+        Generic PHY 20b4000.ethernet-1:01: attached PHY driver
+        ```
+    
+        这说明当前这个内核中，带 PHY 的接口是 eth0。旧 debug-log 中记录的 eth1，是旧内核下的结论；新内核中接口编号与 PHY 的对应关系变了。
+
+        另外，`ifup -a` 在开机时报 `No such device`，也是因为它配置的是 `eth1`：`ifup` 先把 IP 加到了 eth1（所以后来 `ip addr add ... eth1` 报 File exists），随后 `ip link set eth1 up` 失败，接口一直处于 DOWN 状态，因此 ping 不通。——把 VM 上 overlay 中的接口改回 `eth0`：
+
+        ```shell
+        cd ~/100ask_imx6ull-sdk/Buildroot_2020.02.x
+        cat > board/100ask/nxp-imx6ull/linuxcamera-overlay/etc/network/interfaces <<'EOF'
+        auto lo
+        iface lo inet loopback
+
+        auto eth0
+        iface eth0 inet static
+            address 192.168.10.50
+            netmask 255.255.255.0
+        EOF
+        ```
+
+        并把网线接到板子上第二个口，即可；
+    
+    - **“POKY + 进度条”显示**——>> PSplash 启动后占着 `/dev/fb0`，默认画面就是 POKY 和一条进度条——>>`cat > ~/lc-overlay/etc/init.d/S99camera <<'EOF'` 中在 "insmod 后，cd 前"的位置加上`killall psplash 2>/dev/null;sleep 1`启动相机前杀掉 psplash；——>>还是不行，`S99camera` 执行的 `killall psplash` 是在系统启动最后才执行，所以开机最初的几十秒仍会显示 POKY。要彻底去掉，需要从 rcS 中删除这一行——>>
+    
+        修改 VM 中的 overlay：
+
+        ```shell
+        cd ~/100ask_imx6ull-sdk/Buildroot_2020.02.x
+        
+        grep -n psplash board/100ask/nxp-imx6ull/rootfs-overlay/systemV/etc/init.d/rcS
+        
+        # 把厂商 rcS 复制到我们的 overlay，删掉 psplash 那一行
+        mkdir -p board/100ask/nxp-imx6ull/linuxcamera-overlay/etc/init.d
+        sed '/psplash/d' board/100ask/nxp-imx6ull/rootfs-overlay/systemV/etc/init.d/rcS \
+            > board/100ask/nxp-imx6ull/linuxcamera-overlay/etc/init.d/rcS
+        chmod +x board/100ask/nxp-imx6ull/linuxcamera-overlay/etc/init.d/rcS
+        ```
+
+        这样，`linuxcamera-overlay` 中的 `rcS` 会覆盖厂商的 `rcS`，其他 `insmod` 内容保持不变。`S99camera` 中的 `killall psplash` 仍可保留，作为保底措施。
+        
+        
+    
+    以上修改完后重新编译：
+    
+    ```shell
+    nohup make O=output-camera -j"$(nproc)" > build-camera.log 2>&1 &
+    tail -f build-camera.log
+    ```
+    
+    、烧镜像；
+    
+    
+    
+    - **开机前几分钟按下按键没反应**——>> Linux 内核启动时，`jiffies` 的初值不是 0，而是：`#define INITIAL_JIFFIES ((unsigned long)(unsigned int)(-300 * HZ))`，也就是大约 **5 分钟后才回绕到 0**。原驱动里每个按键的 `last_jiffies` 初始为 0，而中断处理里有：
+
+        ```c
+        if (pressed &&
+            time_before(jiffies, b->last_jiffies + msecs_to_jiffies(20)))
+            return IRQ_HANDLED;
+        ```
+
+        上电后的前 5 分钟内，`jiffies` 是一个接近 `ULONG_MAX` 的大数，`time_before(jiffies, 20ms)` 恒为真。于是每次按下都被当成“还在去抖窗口内”直接丢掉，中断计数正常增长，但 `input_report_key()` 一次都不会被调用。等 `jiffies` 回绕后，比较恢复正常，按键才开始响应。——>>
+
+        - 保留按下/松开电平状态机，一次物理按下只会产生一次 press；
+
+        - 恢复双边沿中断；
+
+        - 唯一真正的行为修改：在 probe 时把 `last_jiffies` 初始化成当前 `jiffies`，消除 5 分钟窗口。
+
+          然后：
+
+        ```shell
+        cd driver/button_plat
+        make clean
+        make KDIR=~/100ask_imx6ull-sdk/Buildroot_2020.02.x/output-camera/build/linux-origin_master \
+        CROSS_COMPILE=~/100ask_imx6ull-sdk/Buildroot_2020.02.x/output-camera/host/bin/arm-buildroot-linux-gnueabihf-
+        ```
+
+          ```shell
+        cd ~/100ask_imx6ull-sdk/Buildroot_2020.02.x
+        cp ~/LinuxCamera/driver/button_plat/button_plat.ko \
+        board/100ask/nxp-imx6ull/linuxcamera-overlay/root/LinuxCamera/driver/button_plat.ko
+        
+        make O=output-camera -j"$(nproc)"
+          ```
+
+          再把新生成的 `emmc.img` 和 `u-boot-dtb.imx` 放回烧写工具，重新烧录。以后每次上电，S99 会加载这个新模块。
+
+    code -> git : 
+
+    ```
+     以上四个commit;
+    ```
+	```
+	 tag: buildroot-image-milestone
+	```
+
+
+
+
+#   [ buildroot_slim ]——26_12_16
+
+- buildroot: slim rootfs and shrink image to 134 MiB、docs: record slim image and 9.07s boot result、docs: update debug-log  for buildroot；
+
+- 以上 [ buildroot ]  做完烧录、开机自启（关闭开机动画、按键，网络问题均已解决）没问题后，归档相关文件并提交 git ,
+
+  ```bash
+  cd ~/Desktop/LinuxCamera
+  BR=~/100ask_imx6ull-sdk/Buildroot_2020.02.x
+  
+  mkdir -p buildroot/overlay buildroot/kernel buildroot/config
+  
+  # 先看会拷哪些文件，确认没有 .ko 和 test_camera_preview
+  rsync -avn --exclude='*.ko' --exclude='test_camera_preview' \
+    "$BR/board/100ask/nxp-imx6ull/linuxcamera-overlay/" \
+    buildroot/overlay/
+  
+  # 列表没问题后再执行
+  rsync -av --exclude='*.ko' --exclude='test_camera_preview' \
+    "$BR/board/100ask/nxp-imx6ull/linuxcamera-overlay/" \
+    buildroot/overlay/
+  
+  cp "$BR/board/100ask/nxp-imx6ull/linuxcamera/0001-dts-lc-button-ap3216c.patch" \
+     buildroot/kernel/
+  cp "$BR/configs/100ask_imx6ull_pro_linuxcamera_defconfig" \
+     buildroot/config/
+  cp "$BR/output-camera/.config" \
+     buildroot/config/config.snapshot
+  cp "$BR/board/100ask/nxp-imx6ull/genimage.cfg" \
+     buildroot/config/
+  ```
+
+  补充两点：
+
+  - `config.snapshot` 按原样快照，它的**内容不是 `make savedefconfig` 生成的**；当前这份 `.config` 才是绑定到 `output-camera` 的真实配置，`defconfig` 可能不是最新。
+  - 这里的内核补丁是 Buildroot 的 `0001-dts-lc-button-ap3216c.patch`，不是 `driver/button_plat/lc_button.patch`，两者不要混用。
+
+  ​	归档后的布局为：
+
+  ```text
+  buildroot/
+  ├── README.md
+  ├── overlay/                                  # Buildroot 打包时拷进 rootfs
+  │   ├── etc/init.d/rcS
+  │   ├── etc/init.d/S99camera
+  │   ├── etc/network/interfaces
+  │   └── root/LinuxCamera/
+  │       ├── config/camera.ini
+  │       ├── config/lcd.ini
+  │       └── driver/                           # 目前为空
+  ├── kernel/0001-dts-lc-button-ap3216c.patch
+  └── config/
+      ├── 100ask_imx6ull_pro_linuxcamera_defconfig
+      ├── config.snapshot
+      └── genimage.cfg
+  ```
+
+  布局中各文件的解释见 obsidian；
+
+- 归档后下一步就是精简，精简前还有一些工作：
+
+  一是在 VM 上查看体积和包分布（这里命令见 obsidian），决定精简对象；二是在板子上测量启动时间基线（当前还没有统一的计时方式，先选一个可重复的指标：**从内核启动到 `test_camera_preview` 进程创建的时间**。之后无论删除包、去掉服务还是提前 `S99camera`，都能用它作为“精简前/精简后”的对比）:
+
+  ```bash
+  pid=$(pidof test_camera_preview)
+  echo "pid=$pid"
+  if [ -n "$pid" ]; then
+      CLK=$(getconf CLK_TCK 2>/dev/null || echo 100)
+      echo "CLK_TCK=$CLK"
+      awk -v hz="$CLK" '{printf "camera_start=%.2f s after kernel start\n", $22/hz}' /proc/$pid/stat
+  fi
+  ```
+
+  `/proc/<pid>/stat` 第 22 项是进程的 `starttime`，单位为 clock ticks，默认按 100 ticks/s 计算；ARM 上通常如此。这个数不含 U-Boot，也不含相机进程启动后到第一帧的时间，但正好覆盖我们要优化的 rootfs、服务和启动顺序这一段；（代码段解释见 obsidian）
+
+- 运行以上命令确认精简对象后（交给 ai 大人给我做的判断）就开始精简：
+
+	```bash
+	cd ~/100ask_imx6ull-sdk/Buildroot_2020.02.x
+	
+  # 确认 output-lite 还不存在；
+  if [ -d output-lite ]; then echo "output-lite exists, STOP"; else echo "output-lite not present"; fi
+	
+  # 用当前已同步的 defconfig 初始化新的 O= 目录
+  make O=output-lite 100ask_imx6ull_pro_linuxcamera_defconfig
+	
+  # 在 menuconfig 里关包；先不 make -j
+  make O=output-lite menuconfig
+	```
+
+	 menuconfig 里按符号名搜索即可（按 / 输入符号名）；需要关闭的清单如下:
+  
+  ```text
+  图形/GL
+  BR2_PACKAGE_MESA3D
+  BR2_PACKAGE_LLVM
+  BR2_PACKAGE_LIBDRM（如果关掉 Mesa 后它还是 y，就一起关）
+  
+  音频
+  BR2_PACKAGE_PULSEAUDIO
+  BR2_PACKAGE_ALSA_LIB
+  BR2_PACKAGE_ALSA_UTILS
+  BR2_PACKAGE_BLUEZ_ALSA
+  
+  蓝牙/无线/拨号
+  BR2_PACKAGE_BLUEZ5_UTILS
+  BR2_PACKAGE_BLUEZ_TOOLS
+  BR2_PACKAGE_WPA_SUPPLICANT
+  BR2_PACKAGE_IW
+  BR2_PACKAGE_WIRELESS_TOOLS
+  BR2_PACKAGE_PPPD
+  
+  非相机应用
+  BR2_PACKAGE_SWUPDATE
+  BR2_PACKAGE_LIBRSYNC
+  BR2_PACKAGE_MOSQUITTO
+  BR2_PACKAGE_MJPG_STREAMER
+  
+  调试/测试工具
+  保留 BR2_PACKAGE_GDB 和 BR2_PACKAGE_GDB_SERVER（gdbserver 还要用），只关：
+  BR2_PACKAGE_GDB_DEBUGGER
+  BR2_PACKAGE_GDB_TUI（如果还开着）
+  BR2_PACKAGE_STRACE
+  BR2_PACKAGE_TCPDUMP
+  BR2_PACKAGE_IPERF3
+  BR2_PACKAGE_BMON
+  BR2_PACKAGE_IOSTAT
+  BR2_PACKAGE_MII_DIAG
+  BR2_PACKAGE_SPIDEV_TEST
+  BR2_PACKAGE_CAN_UTILS
+  BR2_PACKAGE_LINUX_TOOLS（去掉 perf/trace）
+  
+  系统服务和设备数据库
+  BR2_PACKAGE_DBUS（先把上面依赖它的包关掉，再关它；）
+  BR2_PACKAGE_EUDEV_ENABLE_HWDB（保留 eudev 本身，只关闭 hwdb）
+  先保留：OPENSSH、telnet、gdbserver、eudev 本身、BusyBox、glibc、E2FSPROGS、I2C_TOOLS、网络初始化脚本。OPKG、GNUPG2、JPEG、LVGL 示例文件先不在此轮处理。
+  
+  如果某个选项因为还被其他包选中而暂时关不掉，不要强行改 .config，先保存退出即可；依赖关系在 menuconfig 里是分层的，可能要先关闭上层包，再重新进入 menuconfig。先不要开始 make O=output-lite -j...。
+  ```
+
+- 精简后就开始构建：
+
+  ```bash
+  cd ~/100ask_imx6ull-sdk/Buildroot_2020.02.x
+  
+  make O=output-lite -j"$(nproc)" > build-lite.log 2>&1
+  echo "make exit=$?"
+  tail -40 build-lite.log
+  ```
+
+  同样需要注意 CMake 版本等问题，这里不赘述，编译过程中遇到报错就解决后再重试编译，不会从头开始；
+
+  编译结束后，运行：
+
+  ```bash
+  du -sh output-lite/target
+  du -sh output-lite/images/*
+  ls -l output-lite/target/etc/init.d/
+  ```
+
+  查看空间占用并结合之前的分区情况决定精简后分区方案（同样是交给 ai 制定方案）：
+
+  - **设置 rootfs.ext2 为 128M**
+
+      `target` 现在只有 67M，128M 给 ext4 元数据和 5% 保留块留了足够余量；后面删掉厂商 LVGL 文件后还可以再评估缩小。
+
+      ```bash
+      make O=output-lite menuconfig
+      ```
+
+      在 menuconfig 里搜索 `BR2_TARGET_ROOTFS_EXT2_SIZE`，把 `500M` 改成 `128M`，保存退出。**不要运行 `make savedefconfig`。**
+
+  - **修改 genimage 分区大小**
+
+      ```bash
+      board/100ask/nxp-imx6ull/genimage.cfg
+      ```
+
+      只改这两处大小：
+
+      ```diff
+        partition rootfs-1 {
+            partition-type = 0x83
+            bootable = "yes"
+      -     size = 1000M
+      +     size = 4M
+        }
+        partition rootfs-2 {
+            partition-type = 0x83
+            bootable = "yes"
+            image = "rootfs.ext4"
+      -     size = 1500M
+      +     size = 128M
+        }
+      ```
+
+      `u-boot` 的 offset 不要动，分区顺序不要动，`userdate` 这轮先保持 500M。p1 只缩不删，目的就是让 `rootfs-2` 仍然是 **第 2 个分区**。
+
+  - **重新生成镜像**
+
+      ```bash
+      make O=output-lite -j"$(nproc)" > build-lite-2.log 2>&1
+      echo "make exit=$?"
+      tail -30 build-lite-2.log
+      ```
+
+  正常情况下这次只会重新生成 `rootfs.ext2`、`rootfs.tar` 和最终镜像，不会重新编译工具链和包；
+
+  之后烧写、上板，运行：
+
+  ```bash
+  pid=$(pidof test_camera_preview)
+  CLK=$(getconf CLK_TCK 2>/dev/null || echo 100)
+  echo "pid=$pid CLK_TCK=$CLK"
+  awk -v hz="$CLK" '{printf "camera_start=%.2f s after kernel start\n", $22/hz}' /proc/$pid/stat
+  ```
+
+  记录精简后启动耗时，写入文档（这里第一次上电耗时稍大（20s），之后会小很多（9s））；
+
+  code -> git : 
+
+  ```
+   以上三个commit;
+  ```
+  ```
+   tag: buildroot-slim-milestone
+  ```
