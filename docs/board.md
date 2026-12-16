@@ -3,7 +3,7 @@
 > 本文记录当前开发板、设备节点、网络、工具链、构建、部署和调试方式。
 > 如果换了板子、SDK 或摄像头，先更新本文。
 >
-> 当前阶段：v1.5（网页推流 1 小时通过），W8–W9 驱动基本完成。
+> 当前阶段：v2.0 分层/线程化完成；Buildroot 第一版精简完成（134MiB，正常重启 9.07s）；看门狗和单元测试待做。
 
 ---
 
@@ -36,6 +36,13 @@
 - 代码按实际分辨率做 letterbox 居中（W3 起）；
 - 铺满需要缩放，属于 v1.0 之后的事。
 
+当前 Buildroot 精简镜像的分区是 p1=4M（空）/ p2=128M（rootfs）/ p3=500M（userdate，
+只在分区表里，不在镜像文件末尾）；镜像 134 MiB（稀疏，实际占盘约 72 MB），
+rootfs.ext2 128M，rootfs 仍在 `/dev/mmcblk1p2`。rootfs 与 p2 同大小，首次启动不再扩容；
+原厂镜像则是 `100M / 800M / 50M`。正常重启 `camera_start` 约 9.07s（基线 14.65s），
+烧写后首次启动约 20.54s（含一次性 SSH host key 生成）。镜像大小、启动时间和后续计划见
+`docs/buildroot.md` 和 `docs/performance.md`。
+
 ### 1.1 网络连接
 
 笔记本没有网口，用 USB 转网口和板子直连，不经过路由器：
@@ -62,10 +69,15 @@ ip addr add 192.168.10.50/24 dev eth0
 ping 192.168.10.1
 ```
 
-如果 `eth0` 是 `NO-CARRIER`，换 `eth1` 试；用
-`cat /sys/class/net/eth0/carrier` 确认哪个口真的有链路。
+如果 `eth0` 是 `NO-CARRIER`，先检查网线和 USB 网卡；用
+`cat /sys/class/net/eth0/carrier` 确认链路。
 
-开机自动配置（Buildroot 没有 ifupdown 时）：
+> 注意：原厂内核时期 debug-log 里的 `eth1` 在当前的 Buildroot 4.9.88 内核下不成立：
+> **eth0 才绑定 PHY，eth1 打开会报 `No such device`**；网线要插 eth0 对应的网口。
+> 当前镜像已经用 `/etc/network/interfaces` 配好 eth0 静态地址，见 `docs/buildroot.md`。
+
+开机自动配置（老镜像没有 ifupdown 时可用；当前 Buildroot 镜像已用
+`/etc/network/interfaces` 配好，不要再叠一个 S99network）：
 
 ```sh
 cat > /etc/init.d/S99network <<'EOF'
@@ -388,8 +400,9 @@ grep CMAKE_C_COMPILER build-arm/CMakeCache.txt
 
 ## 5. 部署
 
-板子现在有 IP `192.168.10.50`，但 Buildroot 没开 ssh，部署仍走 ADB。
-（以后开了 ssh/scp 可以直接走网络。）
+原厂镜像的部署仍走 ADB。当前 Buildroot 镜像没有 adbd，但打开了
+OpenSSH/telnet（root 空密码）；网络通后可以直接
+`ssh root@192.168.10.50` / `scp`，串口也一直可用。
 
 ```bash
 adb devices

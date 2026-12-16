@@ -21,13 +21,14 @@ W6 网络推流        ✅ 完成（/snapshot + /stream + 首页）
 v1.5               ✅ 完成并打标签（v1.5）
 W8–W9 驱动         ✅ 基本完成（hello_misc、button_plat、ap3216c + 自动亮度）
 产品 M1 闭环       ✅ 完成（按键/背光/光感/锁定/设置页/熄屏唤醒）
-W11 Buildroot      ❌ 之后
+W11 Buildroot      🟡 镜像/自启/精简/启动优化第一版完成；看门狗未做
 ```
 
 当前状态一句话：
 
-> **v1.5 已经能演示：LCD 预览、触摸/按键拍照、切分辨率、浏览器看 MJPEG 流；
-> 驱动做完了字符设备、poll、platform + input、I2C 光感，屏幕能跟着环境光自己调亮度。**
+> **v2.0 的分层和采集线程已完成；Buildroot 镜像已经能开机自启相机，
+> 第一版精简完成（镜像 134 MiB、rootfs 128M、正常重启 9.07s）。
+> 下一步是看门狗和单元测试，然后 v2.0；内核裁剪/启动链清理记在 v2.0 后。**
 
 当前功能对应：
 
@@ -124,10 +125,13 @@ v1.5 + W8–W9（基本完成）
 - [ ] 单元测试
 - [ ] 设计文档
 - [ ] 多客户端 / 鉴权 / HTTPS
-- [ ] Buildroot 精简镜像
-- [ ] 开机自启
+- [x] Buildroot 镜像跑通（内核/U-Boot/rootfs、开机自启、网络、按键修复）
+- [x] Buildroot 精简镜像（第一版：1.5 GB → 134 MiB；rootfs 128M）
+- [x] 启动时间优化（正常重启 14.65s → 9.07s）
 - [ ] 看门狗
 - [ ] 多线程双端演示（backlog，见第 10 节；三槽环设计已记录，待编码实验后重启）
+
+Buildroot 的过程、当前镜像大小/启动数据、精简结果和后续计划见 `docs/buildroot.md`。
 
 ---
 
@@ -153,14 +157,14 @@ D:\Desktop\deepseek_harness_project\嵌入式Linux学习规划-相机主线.md
 | W7 | 重构/测试/文档 | 🟡 文档已补，测试未做 |
 | W8–W9 | I2C/Input 驱动 | ✅ 字符设备/poll + platform/input + I2C 光感（IIO）+ 自动亮度 |
 | W10 | V4L2 深入 | 🟡 枚举/格式有实践 |
-| W11 | Buildroot/自启/看门狗 | ❌ 未开始 |
+| W11 | Buildroot/自启/看门狗 | 🟡 镜像/自启/精简/启动时间已完成；看门狗未做 |
 | W12 | 性能/README/演示 | 🟡 README 已更新，8h + 1h 推流数据已有 |
 
 结论：
 
 > **W0–W6 完成，v1.5 已打标签；W8–W9 的四块（字符设备、poll、platform/input、
-> I2C 光感）都跑通了；产品 M1（按键/背光/光感/锁定/设置）也收口了，
-> 剩下相册/Web 管理和 v2.0。**
+> I2C 光感）都跑通了；产品 M1 收口；v2.0 的分层/线程化、Buildroot 镜像和精简/启动优化
+> 已跑通，剩下看门狗、单元测试，以及 M3 的相册/Web 管理。**
 
 ---
 
@@ -306,6 +310,19 @@ display_ms
 ---
 
 ## 10. Backlog
+
+### 待办（2026-12-16 记）
+
+- **内核裁剪里程碑（v2.0 之后）**：在现有 100ask 4.9.88 BSP 上做**内核配置裁剪**
+  （kernel config fragment / defconfig），去掉不用的 Wi-Fi/蓝牙/音频/CAN/PPP/红外/
+  未用文件系统等；保留 UVC/USB、V4L2、fb/LCD、pinctrl/GPIO、input、I2C、IIO、
+  cpufreq、watchdog、eMMC/ext4、串口和 DTS 补丁；重编 zImage/dtbs/modules 和
+  `button_plat.ko`/`ap3216c.ko`，重新回归并记录数据。这是内核裁剪，不是内核移植。
+- **启动链与演示模块清理**：查清 U-Boot 的 `findtee not defined` 和
+  `Unrecognized filesystem type`（`bad CRC` 只在烧写后首次启动出现，第二次启动已消失）；
+  `S09modload` 加载的 ds18b20、dht11、irda 演示模块评估从启动中去掉；可顺便评估
+  S99camera 提前、缩短/去掉 `sleep 1`、移除 S35resize、清理厂商 LVGL 示例和
+  `bluetooth` 脚本。每次一项并重测启动。
 
 ### 多线程双端演示：LCD 预览 + 网页推流同时
 

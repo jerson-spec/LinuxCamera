@@ -778,6 +778,100 @@ RSS 从 6324 涨到 7840，多出来的正好是内部那一块 1.44MB RGB 帧�
 
 ---
 
+## 2026-12-15：Buildroot 首次镜像（启动/体积基线）
+
+这是“能启动”的第一版，不是精简版；数字只当基线，过程见 `docs/buildroot.md`。
+
+### 体积
+
+| 项 | 大小 |
+|---|---|
+| `100ask-imx6ull-pro-512d-systemv-v1.img` | 约 1.5 GB（1,574,962,176 字节；稀疏文件，`du` 实际约 152M） |
+| `rootfs.ext2` | 500 MB（实际文件；`file` 看到的是 ext4） |
+| `rootfs.ext4` | 指向 `rootfs.ext2` 的符号链接 |
+| `rootfs.tar` | 约 132 MB |
+| `zImage` | 约 7.6 MB |
+| `u-boot-dtb.imx` | 约 511 KB |
+| 分区表声明 | 1000M（空）/ 1500M rootfs / 500M userdata |
+
+2026-12-15 在板子上确认：`/proc/cmdline` 是
+`console=ttymxc0,115200 root=/dev/mmcblk1p2 rootwait rw`，`/proc/partitions` 是
+p1 / p2 / p3 = 1000M / 1500M / 500M。
+
+镜像是稀疏文件：逻辑大小约 1.5 GB，`du -h` 实际占盘 152M。`fdisk -l` 能看到
+1000M / 1500M / 500M 三块分区，但文件只写到 p2 中 `rootfs.ext2` 的末尾：
+p2 起始偏移 1,050,674,176 字节 + `rootfs.ext2` 524,288,000 字节 = 1,574,962,176 字节。
+p2 后面的 1000M 和 p3 的 500M 不在文件里；第一次启动的 `resize2fs` 把 500M 的 ext4
+扩到 p2 的 1500M。`rootfs.ext2` 虽然叫 ext2，实际内容是 ext4；`rootfs.ext4` 是它的
+符号链接。rootfs 里确实还保留大量相机不需要的包（pulseaudio、bluez、mosquitto、
+swupdate、gdb 等），但 1.5 GB 不是这些文件占的。MB 级精简方案见 `docs/buildroot.md` 第 4 节。
+
+### 启动
+
+从已有串口日志粗看：
+
+- 内核开始跑 init 在约 4 s；
+- 第一次烧写后的启动，`S99camera` 加载模块约在 34 s（首启还做了 rootfs 扩容和
+  SSH host key 生成）；
+- 后续某次启动的 `camera.log` 中，按键设备打开行在 14.9 s 左右；
+- 第一次启动的 rootfs 扩容（500M → 1.5G）本身约 3.4 s。
+
+### 没测的
+
+- 没有从“按下电源”到“相机第一帧”的秒表计时；
+- 没有记录每个 S 脚本的耗时，所以还不能准确判断缩短目标；
+- 没有精简版对比数据。
+
+下一步按 `docs/buildroot.md` 先量基线、再精简 rootfs/分区和服务，最后重新记这里的数据。
+
+---
+
+## 2026-12-16：Buildroot 精简第一版
+
+### 体积
+
+| 项 | 精简前 | 精简后 |
+|---|---:|---:|
+| `target/` | 139M | 67M |
+| `rootfs.tar` | ~132M | ~67M |
+| `rootfs.ext2` | 500M | 128M（134,217,728 字节；`du` 约 72M） |
+| `100ask-imx6ull-pro-512d-systemv-v1.img` | 约 1.5GB（1,574,962,176 字节；`du` 约 152M） | 134MiB（140,510,208 字节；`du` 约 72M） |
+| 分区表（p1/p2/p3） | 1000M / 1500M / 500M | 4M / 128M / 500M |
+
+- 当前镜像 `sha256 = 9132d49f95e13de0ec223e51d462bebcacaea64c8354421f732ec17a955ea958`。
+- p3（userdate，500M）仍只在分区表里，不在镜像文件里；p2 仍是第 2 个分区，
+  `root=/dev/mmcblk1p2` 不变。
+- `rootfs.ext2` 和 p2 都是 128M，首次启动 `resize2fs` 报
+  `already 131072 (1k) blocks long. Nothing to do!`，不再扩容。
+- 关掉的包：音频/ALSA/PulseAudio、BlueZ、WPA/IW/wireless-tools、PPPD、Mesa3D/LLVM、
+  SWUPDATE、Mosquitto、MJPG-Streamer、DBus、eudev hwdb、GDB 目标调试器（保留 gdbserver）
+  等；`STRACE`、OpenSSH、telnet 保留；`S98swupdate` 用 overlay 禁用。
+- 仍有少量可继续裁的库/工具和 `/usr/share/lvgl` 厂商示例；详见 `docs/buildroot.md` 4.3/5.3。
+
+### 启动
+
+测法：`/proc/<pid>/stat` 第 22 项除以 `CLK_TCK`，得到从内核启动到
+`test_camera_preview` 进程创建的时间（不含 U-Boot；CLK_TCK=100）。
+
+| 项 | 时间 |
+|---|---:|
+| 基线正常重启 | 14.65s |
+| 精简后正常重启 | **9.07s** |
+| 精简后烧写首次启动 | 20.54s（含一次性 SSH host key 生成） |
+
+- 正常重启时间线：rootfs 挂载约 4.28s，udev 完成约 6.66s，network 开始约 7.57s，
+  S99camera 加载模块约 7.94s，相机进程创建 9.07s。
+- 精简后 `S30dbus`、`S50pulseaudio`、`S50mosquitto`、`S98swupdate` 不再启动；
+  `S50sshd` / `S50telnet` 保留；S99camera 仍是最后一个，脚本里的 `sleep 1` 仍在，
+  `S35resize` 仍运行但无事可做。
+- 2026-12-16 功能回归（用户确认）：预览、KEY1/KEY2、触摸、HTTP `/`、`/snapshot.jpg`、
+  `/stream`、SSH 均正常。
+- 还没测：从按下电源到第一帧的秒表时间、内核裁剪或进一步精简后的对比。后续待办见
+  `docs/handoff.md` 第 10 节（内核裁剪里程碑、U-Boot `findtee`/`Unrecognized filesystem type`、
+  `S09modload` 演示模块清理）。
+
+---
+
 ## 可选优化项
 
 1. **转换直接写 framebuffer 行**：把 `yuyv_to_rgb()` 和 `lcd_write_line_rgb888()` 合成一遍，
