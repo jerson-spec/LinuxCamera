@@ -21,14 +21,15 @@ W6 网络推流        ✅ 完成（/snapshot + /stream + 首页）
 v1.5               ✅ 完成并打标签（v1.5）
 W8–W9 驱动         ✅ 基本完成（hello_misc、button_plat、ap3216c + 自动亮度）
 产品 M1 闭环       ✅ 完成（按键/背光/光感/锁定/设置页/熄屏唤醒）
-W11 Buildroot      🟡 镜像/自启/精简/启动优化第一版完成；看门狗未做
+W11 Buildroot      ✅ 镜像/自启/精简/启动优化/看门狗完成
 ```
 
 当前状态一句话：
 
 > **v2.0 的分层和采集线程已完成；Buildroot 镜像已经能开机自启相机，
-> 第一版精简完成（镜像 134 MiB、rootfs 128M、正常重启 9.07s）。
-> 下一步是看门狗和单元测试，然后 v2.0；内核裁剪/启动链清理记在 v2.0 后。**
+> 已精简并接入看门狗（镜像 134 MiB、rootfs 128M、正常重启 9.07s、
+> kill -9 后一分钟内复位）。下一步是单元测试，然后 v2.0；
+> 内核裁剪/启动链清理记在 v2.0 后。**
 
 当前功能对应：
 
@@ -128,7 +129,7 @@ v1.5 + W8–W9（基本完成）
 - [x] Buildroot 镜像跑通（内核/U-Boot/rootfs、开机自启、网络、按键修复）
 - [x] Buildroot 精简镜像（第一版：1.5 GB → 134 MiB；rootfs 128M）
 - [x] 启动时间优化（正常重启 14.65s → 9.07s）
-- [ ] 看门狗
+- [x] 看门狗（2026-12-17 真机验证：kill -9 后一分钟内复位，预览/推流超过 2 分钟不复位）
 - [ ] 多线程双端演示（backlog，见第 10 节；三槽环设计已记录，待编码实验后重启）
 
 Buildroot 的过程、当前镜像大小/启动数据、精简结果和后续计划见 `docs/buildroot.md`。
@@ -157,14 +158,14 @@ D:\Desktop\deepseek_harness_project\嵌入式Linux学习规划-相机主线.md
 | W7 | 重构/测试/文档 | 🟡 文档已补，测试未做 |
 | W8–W9 | I2C/Input 驱动 | ✅ 字符设备/poll + platform/input + I2C 光感（IIO）+ 自动亮度 |
 | W10 | V4L2 深入 | 🟡 枚举/格式有实践 |
-| W11 | Buildroot/自启/看门狗 | 🟡 镜像/自启/精简/启动时间已完成；看门狗未做 |
+| W11 | Buildroot/自启/看门狗 | ✅ 镜像/自启/精简/启动时间/看门狗完成 |
 | W12 | 性能/README/演示 | 🟡 README 已更新，8h + 1h 推流数据已有 |
 
 结论：
 
 > **W0–W6 完成，v1.5 已打标签；W8–W9 的四块（字符设备、poll、platform/input、
-> I2C 光感）都跑通了；产品 M1 收口；v2.0 的分层/线程化、Buildroot 镜像和精简/启动优化
-> 已跑通，剩下看门狗、单元测试，以及 M3 的相册/Web 管理。**
+> I2C 光感）都跑通了；产品 M1 收口；v2.0 的分层/线程化、Buildroot 镜像、精简/启动优化
+> 和看门狗已跑通，剩下单元测试，以及 M3 的相册/Web 管理。**
 
 ---
 
@@ -291,9 +292,11 @@ display_ms
 ## 8. 版本标签规则
 
 - 只有达到版本验收，才打版本标签；
-- 已打：`v0.1`、`v0.5`、`v1.0`、`v1.5`，另有里程碑标签
+- 已打：`v0.1`、`v0.5`、`v1.0`、`v1.5`；Buildroot 里程碑有
+  `buildroot-image-milestone`、`buildroot-slim-milestone`；另有里程碑标签
   `capture-milestone-1`、`lcd-yuyv-milestone`、`preview-30fps-letterbox-milestone`、
-  `mjpeg-snapshot-milestone`、`resolution-switch-milestone`、`touch-input-milestone`；
+  `mjpeg-snapshot-milestone`、`resolution-switch-milestone`、`touch-input-milestone`
+  等，完整列表以 `git tag` 为准；
 - 每个标签附：
   - 能演示什么；
   - 不能做什么；

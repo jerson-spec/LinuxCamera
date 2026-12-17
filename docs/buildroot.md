@@ -2,19 +2,21 @@
 
 > 2026-12-15：第一次把 LinuxCamera 做成自己的 Buildroot 镜像。
 > 2026-12-16：第一轮精简完成（rootfs 128M、镜像 134MiB、正常重启 9.07s）。
+> 2026-12-17：应用内看门狗集成并在真机验证通过（`kill -9` 后一分钟内复位）。
 > 新会话先读 `docs/handoff.md`，再读本文；本文记录时间线、踩坑、
-> 当前镜像状态，以及看门狗 / 后续计划。
+> 当前镜像状态，以及看门狗验证和后续计划。
 
 ## 0. 一句话现状
 
-- 分支：`buildroot`，基于 master 的 `af3ed3b`；`threading-milestone` 已打到合并提交上；
+- 当前开发分支：`watchdog`（基于 `master` 的 `a9ed477`）；`buildroot` 已合并回 master
+  并打 `buildroot-slim-milestone`；
 - 板子已经能跑 **自己构建的 Buildroot 镜像**：内核、设备树、U-Boot、rootfs 和镜像都是 Buildroot 出来的；
 - 开机自启已通（`/etc/init.d/S99camera`），POKY 动画、网络、按键的问题都已修掉；
-- 当前（2026-12-16 精简后）镜像 `100ask-imx6ull-pro-512d-systemv-v1.img` 为 134 MiB
+- 当前（2026-12-17 看门狗版）镜像 `100ask-imx6ull-pro-512d-systemv-v1.img` 为 134 MiB
   （140,510,208 字节；稀疏文件，实际占盘约 72 MB），rootfs.ext2 128 MB（ext4，
   rootfs.ext4 是指向它的符号链接）；分区表是 4M / 128M / 500M，p3 仍只在分区表里、
-  不在文件内（见 3.1）；正常重启到相机进程约 9.07s（基线 14.65s）；
-  **精简第一版已完成，看门狗和单元测试还没做**；
+  不在文件内（见 3.1）；**精简第一版和看门狗已完成，单元测试还没做**；
+  正常重启到相机进程 9.07s 是 2026-12-16 精简版的数据，看门狗版尚未单独重测；
 - Buildroot 树里的集成改动（overlay、kernel patch、defconfig、genimage.cfg）文本已归档到
   本仓库 `buildroot/`（只文本，二进制不入库，路径对照见 `buildroot/README.md`）；实际构建
   仍在 VM 的 `~/100ask_imx6ull-sdk/Buildroot_2020.02.x`，两边要同步。
@@ -277,9 +279,18 @@ make KDIR=~/100ask_imx6ull-sdk/Buildroot_2020.02.x/output-camera/build/linux-ori
 - 仍需处理：厂商 LVGL 示例文件、`S35resize`、`S99camera` 的 `sleep 1`、内核裁剪、
   U-Boot `findtee`/`Unrecognized filesystem type`、`S09modload` 的演示模块（见 4.5/5.3）。
 
+### 节点 8：应用内看门狗（2026-12-17）
+
+- 代码：应用日志初始化后打开 `/dev/watchdog`；主循环和 HTTP `/stream` 循环喂狗；
+  不写 magic `'V'`；`CAMERA_WATCHDOG=0` 仅用于开发期临时关闭；
+- 上板：`imx2-wdt 20bc000.wdog: timeout 60 sec (nowayout=0)`，应用日志
+  `watchdog: armed on /dev/watchdog`；`kill -9 test_camera_preview` 一分钟内复位，
+  U-Boot 显示 `Reset cause: WDOG`；正常预览和 `/stream` 各超过 2 分钟不复位；
+- 镜像：rootfs.ext2 和整机镜像大小不变（128M / 134MiB），新 sha256 见 3.1；详见 5.1。
+
 ## 3. 当前镜像实际是什么样
 
-### 3.1 文件与分区（2026-12-16 精简后）
+### 3.1 文件与分区（2026-12-17 看门狗版，大小与 12-16 相同）
 
 ```text
 output-lite/images/
@@ -308,7 +319,7 @@ rootfs.ext2 和 rootfs-2 都是 128M；2026-12-16 首次启动日志里 `resize2
 `already 131072 (1k) blocks long. Nothing to do!`，不再扩容。p3（userdate）仍只在
 分区表里，镜像文件只到 p2 末尾。
 
-2026-12-16 实测（VM 上 `stat` / `du` / `fdisk -l`）：
+2026-12-16 实测大小，2026-12-17 加看门狗后大小不变：
 
 - 镜像逻辑大小 140,510,208 字节（134 MiB），`du -h` 约 72M；`rootfs.ext2`
   134,217,728 字节（128 MiB），`du -h` 约 72M；
@@ -318,7 +329,10 @@ rootfs.ext2 和 rootfs-2 都是 128M；2026-12-16 首次启动日志里 `resize2
   1000M/1500M/500M），作为回退；当前精简镜像是 `output-lite/`；
 - `rootfs.ext2` 虽然叫 ext2，`file` 看到的是 ext4 文件系统数据；`rootfs.ext4` 是指向
   `rootfs.ext2` 的符号链接。
-- 当前镜像 sha256：`9132d49f95e13de0ec223e51d462bebcacaea64c8354421f732ec17a955ea958`。
+- 当前（2026-12-17 看门狗版）镜像 sha256：
+  `9bd5c976af3213c69fa69ca82a37415d6a67afbefb80672ff9bc0425ec4bdd87`。
+  2026-12-16 精简版的 sha256 是
+  `9132d49f95e13de0ec223e51d462bebcacaea64c8354421f732ec17a955ea958`。
 
 ### 3.2 overlay 里的文件
 
@@ -458,6 +472,7 @@ rootfs 包、ext2 大小、分区声明和启动服务。
 ### 4.4 启动时间：14.65s -> 9.07s
 
 测的是从内核启动到 `test_camera_preview` 进程创建的 `camera_start`（不含 U-Boot）。
+这个 9.07s 是 2026-12-16 精简版的数据；2026-12-17 的看门狗版没有单独重测。
 
 - 基线正常重启：14.65s；
 - 精简后正常重启（烧写后的第二次启动）：**9.07s**，快 5.58s（约 38%）；
@@ -601,7 +616,7 @@ rootfs.ext2 与 p2 同大小，首启 `resize2fs` 无事可做；镜像 134MiB�
 1.5GB -> 134MiB；正常重启 `camera_start` 14.65s -> 9.07s（烧写后首启 20.54s，
 一次性 SSH host key 生成）。记录在 `docs/performance.md`。
 
-真正打 `v2.0` 标签前还要看看门狗和单元测试/收尾；内核裁剪放到之后。
+真正打 `v2.0` 标签前还要看单元测试/收尾（看门狗已于 2026-12-17 验证完成）；内核裁剪放到之后。
 
 ### 4.6 是否必须“从头再 make”
 
@@ -614,30 +629,39 @@ rootfs.ext2 与 p2 同大小，首启 `resize2fs` 无事可做；镜像 134MiB�
 
 ## 5. 看门狗和剩余任务
 
-### 5.1 看门狗（下一步）
+### 5.1 看门狗（2026-12-17 已实现并验证）
 
-- 内核已探测到 `imx2-wdt 20bc000.wdog`，默认超时约 60 s；设备是 `/dev/watchdog`；
-- 目标：应用挂掉或主循环停住，板子自动复位；
-- 设计时要考虑：
-  - 拍照、切分辨率、HTTP 推流可能阻塞主线程/采集线程，不能在这些期间停喂狗；
-  - 喂狗最好放在一个不会被长时间阻塞的地方（独立线程/守护进程，或采集线程主循环）；
-  - `S99camera` 启动时打开 watchdog，退出时不要无意“magic close”关闭它；
-  - 测试：`kill -9 test_camera_preview`，确认会在超时内复位；正常运行几小时不复位；
-- Buildroot 里可以用 BusyBox watchdog 或自写喂狗；先做最小可用版本，别和单元测试混在一起。
+- 硬件/驱动：`imx2-wdt 20bc000.wdog`，启动时打印 `timeout 60 sec (nowayout=0)`，
+  设备节点 `/dev/watchdog`；
+- 代码（应用内方案，无独立线程/守护进程）：
+  - 应用在日志初始化后、后面的硬件初始化开始前打开 `/dev/watchdog`；
+  - 主循环每轮和 HTTP `/stream` 长循环每轮调用 `watchdog_ping()`；
+  - 写入单字节 `'1'` 喂狗，**永不写 magic `'V'`**；
+  - 任何退出（`S99camera stop`、Ctrl+C、崩溃、`kill -9`）都会停止喂狗，约 60s 后复位；
+  - `CAMERA_WATCHDOG=0` 只用于开发期临时关闭；open 失败只告警，应用继续；
+- 相关文件：`include/watchdog.h`、`src/watchdog.c`、`src/app.c`、`src/http.c`、
+  `include/http.h`、`tests/unit/watchdog_test.c`、`CMakeLists.txt`；
+- 2026-12-17 验证：
+  - 主机单测 `watchdog_test` PASS；
+  - 最终镜像上 `kill -9` 后一分钟内复位，U-Boot 打印 `Reset cause: WDOG`；
+  - 正常预览和 `/stream` 各跑超过 2 分钟不复位；
+  - 本内核未开 `CONFIG_WATCHDOG_SYSFS`，`/sys/class/watchdog/watchdog0/timeout`
+    和 `nowayout` 文件不存在；用 `dmesg | grep -i -E 'imx2|wdt'` 查看；
+- 局限：只检测进程退出 / 主循环卡死；如果只是采集线程卡死、主循环仍在推进，
+  当前实现检测不到。
 
 ### 5.2 其余剩余项
 
-2026-12-15 的按键核对/完整回归/文本归档、2026-12-16 的第一轮精简和启动优化都已完成。
-剩下：
+2026-12-15 的按键核对/完整回归/文本归档、2026-12-16 的第一轮精简和启动优化、
+2026-12-17 的看门狗都已完成。剩下：
 
-1. 看门狗（第 5.1 节）；
-2. 单元测试（`config`、`yuyv`、`autolight` 等）；CI 可选；
-3. 设计文档/README 收尾；`v2.0` 收口（等看门狗+单元测试）；`v2.0` 标签/release 文档；
-4. 产品 M3：相册 / Web 管理、设置持久化（可选）；
-5. v2.0 之后的多客户端 / 鉴权 / HTTPS；
-6. 双端预览（先做 libjpeg-turbo 编解码实验；三槽环 + wake pipe 设计见
+1. 单元测试（`config`、`yuyv`、`autolight` 等）；CI 可选；
+2. 设计文档/README 收尾；`v2.0` 收口（等单元测试）；`v2.0` 标签/release 文档；
+3. 产品 M3：相册 / Web 管理、设置持久化（可选）；
+4. v2.0 之后的多客户端 / 鉴权 / HTTPS；
+5. 双端预览（先做 libjpeg-turbo 编解码实验；三槽环 + wake pipe 设计见
    `docs/refactor-v2.md` 第 8 节）；
-7. 未解决的 `vunmap_page_range` 警告（UVC stop/start 路径）单独查。
+6. 未解决的 `vunmap_page_range` 警告（UVC stop/start 路径）单独查。
 
 ### 5.3 已记下的后续待办（2026-12-16）
 
@@ -716,7 +740,7 @@ tail -20 /root/LinuxCamera/camera.log
 
 ## 7. 新会话接手前要做什么
 
-1. 精简第一版、按键核对和完整回归已完成（2026-12-15/16）；下一步是做看门狗，然后单元测试/v2.0 收口；
+1. 精简第一版、按键核对、完整回归和看门狗真机验证已完成（2026-12-15/16/17）；下一步是单元测试/v2.0 收口；
 2. 如果 Buildroot 树里有新的 overlay/补丁/配置改动，按第 4.5 节第 1 步同步回仓库 `buildroot/`；
    只同步文本，镜像和 `.ko`/可执行文件不要进仓库；
 3. 更新 `docs/handoff.md`、`docs/roadmap.md`、`docs/performance.md` 的状态；
@@ -733,9 +757,11 @@ tail -20 /root/LinuxCamera/camera.log
   初始化和注释，不需要拆成“加改动 + 回退”两个提交；
 - 文档单独一个 commit，不要和驱动混在一起：`docs: record Buildroot bring-up, image state, and slim plan`；
   `.gitignore` 可以放这个提交，也可以单独一个 `build: ignore image artifacts`；
+- 看门狗代码、接口和主机单测单独一个 commit：`watchdog: arm imx2-wdt from application`；
+  上板验证记录和文档状态更新单独一个 `docs:` commit；
 - Buildroot 的 overlay / kernel patch / defconfig / genimage.cfg 文本归档单独一个 commit；
   镜像、rootfs、zImage、dtb、u-boot-dtb.imx、`.ko`、可执行文件都不要进 git；
-- 精简里程碑可打 `buildroot-slim-milestone`；不要叫 `v2.0`。`v2.0` 等看门狗和
-  单元测试/收尾都过了再打（精简/启动优化和完整回归已完成）；
+- 精简里程碑的 `buildroot-slim-milestone` 已打；`v2.0` 等单元测试和收尾都过了再打
+  （精简/启动优化、完整回归和看门狗均已完成）；
 - 二进制发布走 GitHub Releases / 网盘，release 资源用压缩包（如 `emmc.img.gz`），
   不要把 img 塞进 git 历史；发版前留 SHA256。
