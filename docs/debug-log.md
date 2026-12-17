@@ -1468,3 +1468,34 @@ yuyv: hoist chroma terms per pixel pair, inline clamp, drop memcpy (conv 25.9 ->
   ```
    tag: buildroot-slim-milestone
   ```
+
+
+
+#  [ watchdog ]——26_12_17
+
+- watchdog: arm imx2-wdt from application、 docs: record watchdog verification；
+
+- 看门狗的概念之前学过，逻辑都清楚、硬件上也有所理解，不过没用过，但总体而言这里的工作进展的很顺利；
+
+- ai 帮助实现，先确定 “应用内喂狗，退出时不做 magic close” 的策略，之后直接写代码实现，测试文件简单测试、测试没问题合到 test_camera_preview 里，测试、没问题再烧到镜像里，测试、同样没问题：按 `kill -9 $(pidof test_camera_preview)`异常退出引发一分钟（看门狗超时时间默认标准，具体取决于不同硬件驱动初始化值和应用端覆盖设置）内板子 reboot，正常预览或  /stream 超过 2 倍 timeout，确认不复位，另外，app.c 中有
+
+      const char *watchdog_env = getenv("CAMERA_WATCHDOG");
+      
+        if (watchdog_env != NULL && strcmp(watchdog_env, "0") == 0) {
+            LOG_INFO("watchdog: disabled by CAMERA_WATCHDOG=0");
+        } else if (watchdog_open(&wd, "/dev/watchdog") < 0) {
+            LOG_WARN("watchdog: continue without it");
+        }
+
+  设置环境变量的逻辑，因此调试时如果需要停掉进程而不复位，可以手动用： `CAMERA_WATCHDOG=0 ./test_camera_preview` 运行；
+
+- 这一块具体的解释，包括但不限于应用看门狗背后的驱动对应的实现、一些注意事项、本项目中看门狗的其他应用策略（我们这里只是选择的较为简单、相对最高效的一种）等见 obsidian，源码见`Linux-4.9.88\drivers\watchdog\watchdog_dev.c `文件结合着看；
+
+	 code -> git : 
+
+  ```
+   以上两个commit;
+  ```
+  ```
+   tag: watchdog-milestone
+  ```

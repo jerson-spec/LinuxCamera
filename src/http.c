@@ -222,7 +222,8 @@ out:
  * - 退出时无论什么原因，都把摄像头切回 YUYV 并重新起流。
  */
 static int serve_stream_body(int client_fd, camera_t *cam,
-                             const app_config_t *cfg, volatile sig_atomic_t *stop)
+                             const app_config_t *cfg, volatile sig_atomic_t *stop,
+                             watchdog_t *wd)
 {
 	struct v4l2_buffer buf;
 	struct pollfd pfd;
@@ -250,6 +251,9 @@ static int serve_stream_body(int client_fd, camera_t *cam,
 		char tmp;
 		ssize_t pr;
 		int poll_ret;
+
+		/* 长推流循环也负责喂狗；主线程在这个函数里时由这里推进 */
+		(void)watchdog_ping(wd);
 
 		/*
 		 * 修改：浏览器关标签页时会发 FIN。
@@ -343,7 +347,7 @@ static int serve_index(int client_fd)
  * client_fd 由本函数关闭。
  */
 int http_serve(int client_fd, camera_t *cam, const app_config_t *cfg,
-               volatile sig_atomic_t *stop)
+               volatile sig_atomic_t *stop, watchdog_t *wd)
 {
 	char req[2048];
 	char method[16];
@@ -385,7 +389,7 @@ int http_serve(int client_fd, camera_t *cam, const app_config_t *cfg,
 	else if (strcmp(path, "/snapshot.jpg") == 0)
 		ret = serve_snapshot_body(client_fd, cam, cfg);
 	else if (strcmp(path, "/stream") == 0)
-		ret = serve_stream_body(client_fd, cam, cfg, stop);
+		ret = serve_stream_body(client_fd, cam, cfg, stop, wd);
 	else
 		send_all(client_fd, not_found, sizeof(not_found) - 1);
 

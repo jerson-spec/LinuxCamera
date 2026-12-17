@@ -428,12 +428,26 @@ include/capture.h   src/capture.c
 只有一块内部帧（约 1.44MB），没有环、没有 pipe：当前 15fps 下够用，三槽环 + wake pipe
 的设计留给双端预览，记录在 `docs/refactor-v2.md` 第 8 节。
 
-### 5.13 构建目标
+### 5.13 `watchdog`（应用内）
+
+```text
+include/watchdog.h   src/watchdog.c
+```
+
+- 应用在日志初始化后打开 `/dev/watchdog`；主循环和 HTTP `/stream` 循环负责喂狗；
+- 每次喂狗写单字节 `'1'`，不写 magic `'V'`；进程退出、被 `kill -9` 或主循环卡死后，
+  硬件约 60s 复位；
+- 没有独立线程或守护进程；采集线程单独卡死、主循环还在推进时当前检测不到；
+- `CAMERA_WATCHDOG=0` 仅用于开发期临时关闭；
+- 单测：`tests/unit/watchdog_test.c` 用临时文件验证 open/write/close；真机复位用
+  `imx2-wdt` 硬件看门狗验证。
+
+### 5.14 构建目标
 
 ```text
 camera_core          # config.c + log.c + lcd.c + yuyv.c + camera.c + osd.c + touch.c + http.c
                      # + backlight.c + lux.c + autolight.c + settings.c
-                     # + app.c + display.c + snapshot.c + keys.c + capture.c
+                     # + app.c + display.c + snapshot.c + keys.c + capture.c + watchdog.c
 camera               # src/main.c，配置检查占位
 test_Get_images      # 采集测试
 test_Draw_region     # LCD 区域测试
@@ -442,6 +456,7 @@ test_camera_preview  # 主程序
 test_lux             # 光感直读小测试
 test_capture         # 采集线程测试
 config_test          # 配置测试
+watchdog_test        # 看门狗模块主机测试（临时文件，不碰硬件）
 ```
 
 `camera_core` 目前包含 Linux 专用的 `lcd.c` / `camera.c` / `touch.c` / `http.c`，所以整体是 Linux-only。
@@ -477,7 +492,9 @@ config_test          # 配置测试
 8. HTTP 单客户端、阻塞式；推流期间触摸/按键不响应；
 9. 按键驱动假设 `button-gpios` 正好两个 GPIO；`gpio-keys` 必须 disabled；
 10. 主循环里还有一条 `poll revents mismatch` 的 WARN，是噪音；
-11. 没有单元测试/CI；
+11. 只有看门狗的主机单测，还没有完整单元测试/CI；
+12. 看门狗由主循环/推流循环喂，没有独立守护进程；采集线程单独卡死不会触发复位；
+    内核未启用 `CONFIG_WATCHDOG_SYSFS`，timeout/nowayout 要看启动 dmesg。
 
 ---
 
@@ -512,12 +529,15 @@ config_test          # 配置测试
 - 再拆 `app_config_t`，给 touch/OSD/http 加配置项；
 - 补单元测试（yuyv 转换、config 解析可以脱离硬件测）。
 
-分层、采集线程和这些拆分已经完成。2026-12-16 的当前状态：
+分层、采集线程和这些拆分已经完成。2026-12-17 的当前状态：
 
 - Buildroot 镜像已跑通，开机自启、网络、按键问题已修；
-- 第一版精简完成（镜像 134 MiB，rootfs.ext2 128M）；正常重启到相机进程约 9.07s
-  （基线 14.65s）；内核 config 仍未裁剪；
-- 下一步是看门狗和单元测试/v2.0；内核裁剪、启动链清理记在 v2.0 之后，细节见
+- 第一版精简完成（镜像 134 MiB，rootfs.ext2 128M）；
+- 应用内看门狗已接入并在真机验证（2026-12-17）：`kill -9` 后一分钟内复位，
+  正常预览和推流超过 2 分钟不复位；
+- 正常重启到相机进程约 9.07s 是 2026-12-16 精简版数据（看门狗版未重测）；
+  内核 config 仍未裁剪；
+- 下一步是单元测试/v2.0；内核裁剪、启动链清理记在 v2.0 之后，细节见
   `docs/buildroot.md`。
 
 ---

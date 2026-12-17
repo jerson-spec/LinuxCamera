@@ -4,7 +4,7 @@
 >
 > 推荐顺序：
 > 1. 本文（项目是什么、做到哪、怎么跑、下一步）
-> 2. `docs/buildroot.md`（当前 Buildroot 镜像：过程、路径、精简结果、看门狗/后续计划）
+> 2. `docs/buildroot.md`（当前 Buildroot 镜像：过程、路径、精简结果、看门狗验证/后续计划）
 > 3. `docs/driver.md`（W8–W9 驱动细节：hello_misc、button_plat、ap3216c）
 > 4. `docs/architecture.md`（模块、数据流、技术债）
 > 5. `docs/board.md`（板子、网络、部署、调试）
@@ -21,7 +21,7 @@
 | 项目 | 当前值 |
 |---|---|
 | 项目 | i.MX6ULL Linux 相机（本地 + 网页） |
-| 当前阶段 | **v2.0 开发中：分层 + 线程化完成；Buildroot 精简第一版完成（镜像 134MiB，正常重启 9.07s）；看门狗和单元测试待做** |
+| 当前阶段 | **v2.0 开发中：分层 + 线程化、Buildroot 精简、看门狗真机验证完成；单元测试待做** |
 | 应用层 | 预览 + 触摸 + 按键 + OSD + 拍照 + HTTP 推流；背光/自动亮度/锁定屏/设置页；采集线程 |
 | 驱动层 | 已完成 `hello_misc`、`button_plat`、`ap3216c`（IIO 光感） |
 | 语言 | C（用户态），C（内核模块） |
@@ -35,16 +35,16 @@
 | 光感 | AP3216C，I2C `0x1e`，总线 `21a0000.i2c`（`/dev/i2c-0`） |
 | 板子 IP | `192.168.10.50`（USB 转网口直连 PC） |
 | HTTP | `/`、`/snapshot.jpg`、`/stream`，端口 8888 |
-| 当前分支 | `buildroot`（基于 master），HEAD 见 `git log --oneline -3`；按键修复与 Buildroot 文档以最近提交为准 |
-| 当前标签 | `v1.0`、`v1.5`、`threading-milestone` 等；Buildroot 精简里程碑标签待打，`v2.0` 未发布 |
-| 当前镜像 | Buildroot 精简镜像 134 MiB（rootfs.ext2 128 MB，ext4；分区 p1 4M / p2 128M / p3 500M，p3 只在分区表）；正常重启 `camera_start` 9.07s（基线 14.65s），首次烧写启动 20.54s（含一次性 SSH host key 生成）；开机自启，回归通过 |
-| 下一步 | 看门狗 → 单元测试/`v2.0` 收尾 → `v2.0` 之后内核裁剪里程碑、启动链/演示模块清理；相册/Web 管理往后排 |
+| 当前分支 | `watchdog`（基于 `master` 的 `a9ed477`，原 `v2.0-final` 已改名）；HEAD 见 `git log --oneline -3` |
+| 当前标签 | `v1.0`、`v1.5`、`threading-milestone`、`buildroot-image-milestone`、`buildroot-slim-milestone` 等；`v2.0` 未发布 |
+| 当前镜像 | Buildroot 精简镜像 134 MiB（rootfs.ext2 128M，分区 4M/128M/500M，p3 只在分区表）；sha256 `9bd5c976…`；看门狗已集成并完成 2026-12-17 真机验证；开机自启、回归通过；正常重启 9.07s 为 12-16 精简版数据 |
+| 下一步 | 单元测试 → `v2.0` 收尾 → `v2.0` 之后内核裁剪里程碑、启动链/演示模块清理；相册/Web 管理往后排 |
 
 一句话：
 
 > **v2.0 分层/线程化完成；Buildroot 镜像已精简到 134 MiB，
-> 正常重启到相机进程 9.07s（基线 14.65s）；下一步做看门狗、单元测试，
-> 然后发布 v2.0。内核裁剪和启动链清理记在 v2.0 之后。**
+> 看门狗已在真机验证（kill -9 后一分钟内复位，Reset cause: WDOG）；
+> 下一步做单元测试，然后发布 v2.0。内核裁剪和启动链清理记在 v2.0 之后。**
 
 ---
 
@@ -82,6 +82,7 @@ W3     YUYV→RGB 定点化 + 按行写，CPU 98%→34%，640×480@30
 v1.0   触摸 + OSD + MJPEG 拍照 + 8 小时长跑（610390 帧，0 错误）
 v1.5   HTTP：/、/snapshot.jpg、/stream；1 小时推流，延迟约 300ms
 W8–W9  hello_misc → button_plat（platform + input）→ ap3216c（IIO 光感）→ 自动亮度
+2026-12-17  看门狗：imx2-wdt（timeout 60s），kill -9 后一分钟内复位；正常预览/推流不复位
 ```
 
 ---
@@ -359,8 +360,8 @@ button: 1 irq=... key=60
 ### 6.4 还没做
 
 - 相册 / Web 管理（M3）；
-- v2.0：本地预览 + 推流同时、单元测试、看门狗
-  （分层/线程化、Buildroot 精简/启动优化已完成）。
+- v2.0：本地预览 + 推流同时、单元测试
+  （分层/线程化、Buildroot 精简/启动优化、看门狗已完成）。
 
 ---
 
@@ -475,6 +476,7 @@ tail -f soak/soak_*.log
 | 延迟 | 800×600 约 311ms；640×480 约 276ms |
 | 开关标签页 10 次 | 稳定，dropped 0 |
 | 按键 | KEY1 拍照、KEY2 切分辨率，均验证 |
+| 看门狗（2026-12-17） | 主机单测 PASS；`kill -9` 后一分钟内复位（`Reset cause: WDOG`）；预览、`/stream` 均超过 2 分钟不复位 |
 
 详细数据在 `docs/performance.md`。
 
@@ -540,6 +542,12 @@ tail -f soak/soak_*.log
 9. 相机 stop/start 路径偶发 `vunmap_page_range` 警告，尚未解决；
 10. 按键“前 5 分钟没反应”的根因是 `jiffies` 初值 `-300*HZ` + `last_jiffies=0`，
     已在 probe 里初始化 `last_jiffies = jiffies` 修复；不要再改回“只按下降沿直接上报”。
+11. 看门狗由应用持有 `/dev/watchdog`，在日志初始化后打开、主循环和 HTTP `/stream`
+    循环喂狗；不写 magic `'V'`，所以 `S99camera stop`、Ctrl+C、崩溃、`kill -9`
+    都会在约 60s 后复位。开发期临时关闭用 `CAMERA_WATCHDOG=0`。当前实现不检测
+    “采集线程单独卡死但主循环仍在喂狗”的情况。
+12. 当前内核未启用 `CONFIG_WATCHDOG_SYSFS`，`/sys/class/watchdog/watchdog0/{timeout,nowayout}`
+    不存在；用启动时的 `dmesg`（`imx2-wdt ... timeout 60 sec (nowayout=0)`）查看。
 
 ---
 
@@ -547,11 +555,11 @@ tail -f soak/soak_*.log
 
 ### 马上
 
-2026-12-15 的按键核对/完整回归、2026-12-16 的 Buildroot 精简第一版都已完成。接下来：
+2026-12-15 的按键核对/完整回归、2026-12-16 的 Buildroot 精简第一版、
+2026-12-17 的看门狗真机验证都已完成。接下来：
 
-1. 看门狗（`imx2-wdt`；独立喂狗，`kill -9` 能复位，正常长跑不复位）；
-2. 单元测试（`yuyv`、`config`、`autolight`）和文档/README 收尾；
-3. 全部收口后合并回 master，打 `v2.0` 标签并补 release 文档。
+1. 单元测试（`yuyv`、`config`、`autolight`）和文档/README 收尾；
+2. 全部收口后合并回 master，打 `v2.0` 标签并补 release 文档。
 
 ### 产品侧（M3）
 
@@ -561,7 +569,6 @@ tail -f soak/soak_*.log
 ### v2.0 剩下的
 
 - 单元测试（`yuyv`、`config`、`autolight` 都能脱硬件测）；
-- 看门狗；
 - 设计文档和 release 收口；
 - 再往后的多客户端/鉴权/HTTPS。
 
@@ -611,7 +618,7 @@ tail -f soak/soak_*.log
 8. 确认 `lsmod | grep button`、`dmesg | grep button` 有两行；
 9. 按 KEY1/KEY2，确认拍照/切分辨率；
 10. `insmod ap3216c.ko`，确认 `in_illuminance_input` 有值、遮住会降；
-11. 下一步看门狗；然后单元测试/v2.0 收口。内核裁剪和启动链清理见第 10 节（v2.0 之后）。
+11. 看门狗已完成真机验证（2026-12-17）；下一步单元测试/v2.0 收口。内核裁剪和启动链清理见第 10 节（v2.0 之后）。
 
 ---
 
@@ -621,7 +628,7 @@ tail -f soak/soak_*.log
 |---|---|
 | `README.md` | 对外入口、构建/运行、功能表 |
 | `docs/handoff.md` | 本文 |
-| `docs/buildroot.md` | Buildroot 镜像：过程、当前镜像、踩坑、精简结果、看门狗/后续计划 |
+| `docs/buildroot.md` | Buildroot 镜像：过程、当前镜像、踩坑、精简结果、看门狗验证/后续计划 |
 | `docs/driver.md` | W8–W9 驱动：hello_misc、button_plat、ap3216c、DTS、IIO |
 | `docs/refactor-v2.md` | v2.0 拆分：模块边界、依赖、验证 |
 | `docs/architecture.md` | 模块、数据流、技术债 |
@@ -637,5 +644,5 @@ tail -f soak/soak_*.log
 ## 14. 最后一句
 
 > **v2.0 的分层和采集线程已完成；Buildroot 镜像已精简到 134 MiB，
-> 正常重启到相机进程 9.07s（基线 14.65s）；下一步做看门狗和单元测试，
+> 看门狗已真机验证（kill -9 一分钟内复位）；下一步做单元测试，
 > 然后发 v2.0；内核裁剪/启动链清理和相册/Web 管理往后排。**

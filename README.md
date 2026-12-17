@@ -2,7 +2,7 @@
 
 基于 i.MX6ULL + Linux V4L2 的相机项目。
 
-> **当前状态：v1.5（能联网看）+ W8–W9 驱动完成 + v2.0 分层/线程化完成 + Buildroot 精简第一版完成（134 MiB，正常重启 9.07s）**
+> **当前状态：v1.5（能联网看）+ W8–W9 驱动完成 + v2.0 分层/线程化完成 + Buildroot 精简第一版完成（134 MiB，正常重启 9.07s）+ 看门狗真机验证完成**
 >
 > 已实现：
 > - V4L2 MMAP 采集、格式/分辨率枚举、MJPEG 保存 JPEG
@@ -23,13 +23,14 @@
 > - **锁定触摸屏：右侧 `LOCK/OPEN` 图标，上锁后点屏幕不再拍照/切分辨率**
 > - **设置页：调频策略、亮屏时长，点 OK 生效、点 BACK 取消**
 > - **Buildroot 镜像：开机自启相机，POKY/网络/按键已修复；第一版精简完成：镜像 134 MiB、rootfs.ext2 128M、正常重启到相机进程 9.07s（首启 20.54s 含一次性 SSH host key 生成）**
+> - **看门狗：应用持有 `/dev/watchdog`（imx2-wdt，timeout 60s）；`kill -9` 后一分钟内复位（`Reset cause: WDOG`），正常预览和 `/stream` 超过 2 分钟不复位（2026-12-17）**
 >
 > 尚未实现：
 > - 缩放（放大/缩小）
 > - 本地预览和网页推流同时进行（摄像头同一时刻只能一种格式）
 > - 相册 / Web 管理
 > - 多客户端、鉴权、HTTPS（v2.0）
-> - 看门狗 / 单元测试（v2.0）；内核裁剪、启动链清理（v2.0 之后）
+> - 单元测试（v2.0）；内核裁剪、启动链清理（v2.0 之后）
 >
 
 ---
@@ -178,6 +179,14 @@
 - 分区 p1/p2 从 1000M/1500M 缩到 4M/128M（p3 仍为 500M，只在分区表里）；
 - 正常重启 `camera_start` 9.07s（基线 14.65s）；烧写后首次启动 20.54s（含一次性 SSH host key 生成）；
 - 精简后回归：预览、KEY1/KEY2、触摸、HTTP `/`、`/snapshot.jpg`、`/stream`、SSH 均正常。
+
+已验证（看门狗，2026-12-17）：
+
+- 镜像 134 MiB、rootfs.ext2 128M（大小不变），sha256 `9bd5c976af3213c69fa69ca82a37415d6a67afbefb80672ff9bc0425ec4bdd87`；
+- 内核驱动探测：`imx2-wdt 20bc000.wdog: timeout 60 sec (nowayout=0)`；
+- 应用日志：`watchdog: armed on /dev/watchdog`；
+- `kill -9 $(pidof test_camera_preview)` 后一分钟内复位，U-Boot 打印 `Reset cause: WDOG`；
+- 正常预览、`/stream` 均连续运行超过 2 分钟不复位；主机 `watchdog_test` PASS。
 
 ---
 
@@ -830,7 +839,7 @@ p lcd_var_screeninfo_t
 17. `poll revents mismatch` 的 WARN 已经注释掉，日志里不该再出现；
 18. 光感驱动占了 `i2c-0` 的 `0x1e` 后，`i2cget` 会报 `EBUSY`，属正常；
 19. 自动亮度上电有 1 秒宽限，手动滑动后 30 秒内不自动调；
-20. 没有缩放、没有单元测试/CI；设置只存内存，重启回默认（NEVER + 当前 governor）；
+20. 只有看门狗的主机单测，还没有完整单元测试/CI；没有缩放；设置只存内存，重启回默认（NEVER + 当前 governor）；
 21. 采集线程转换时持锁约 14ms，主线程拷帧要等，`draw` 指标因此从 8.6ms 变成约 20ms（口径变化）；
 22. 线程版 RSS 比单线程多约 1.44MB（内部 RGB 帧）；640×480@30 下 conv+draw 已贴近 33ms 预算。
 23. Buildroot 镜像第一版精简后 134 MiB（rootfs.ext2 128M，分区 4M/128M/500M；p3 500M 仍只在分区表、不在镜像文件里），仍有厂商 LVGL 示例和少量库可继续裁；
@@ -839,6 +848,8 @@ p lcd_var_screeninfo_t
 26. Buildroot 镜像有 OpenSSH/telnet（root 空密码），没有 adbd；部署走串口/SSH；
 27. 相机 stop/start 路径偶发 `vunmap_page_range` 警告，尚未解决；
 28. 内核没有做裁剪，Buildroot 自定义文件（overlay/patch/defconfig/genimage.cfg）文本已归档在 buildroot/，实际构建仍在 VM 的 SDK 树里；内核裁剪和启动链清理记在 v2.0 之后。
+29. 看门狗由应用持有 `/dev/watchdog`，在日志初始化后武装；主循环与 `/stream` 长循环喂狗，不写 magic `'V'`，所以 `S99camera stop`、Ctrl+C、崩溃、`kill -9` 都会在约 60s 后复位；开发期临时关闭用 `CAMERA_WATCHDOG=0`。当前实现不检测“采集线程单独卡死但主循环仍在喂狗”的情况；
+30. 当前内核未启用 `CONFIG_WATCHDOG_SYSFS`，`/sys/class/watchdog/watchdog0/{timeout,nowayout}` 不存在；用启动时的 `dmesg`（`imx2-wdt ... timeout 60 sec (nowayout=0)`）查看。
 
 ---
 
@@ -907,28 +918,29 @@ p lcd_var_screeninfo_t
 - [ ] 本地预览 + 网页推流同时（先测 libjpeg-turbo 编解码开销）
 - [x] Buildroot 镜像跑通、开机自启相机（POKY/网络/按键已修）
 - [x] Buildroot 精简镜像与启动时间（第一版：134 MiB、rootfs 128M；正常重启 9.07s）
-- [ ] 看门狗
+- [x] 看门狗（2026-12-17 真机验证：kill -9 后一分钟内复位，预览/推流超过 2 分钟不复位）
 - [ ] 内核/驱动方向：I2C/regmap、V4L2 深入
 
 ---
 
 ## 版本
 
-当前 `v1.5`（已打标签），W8–W9 驱动完成，v2.0 的分层/采集线程与 Buildroot 精简镜像跑通（134 MiB，正常重启 9.07s）：
+当前 `v1.5`（已打标签），W8–W9 驱动完成，v2.0 的分层/采集线程、Buildroot 精简镜像和看门狗均已跑通（134 MiB，正常重启 9.07s）：
 
 - 能演示：LCD 实时预览、触摸/按键拍照、分辨率轮换、OSD；浏览器打开
   `http://板子IP:8888/` 看连续画面、点“拍一张”；
 - 能演示：上下滑调亮度、遮住光感屏幕变暗、手电照变亮；
 - 能演示：自写 `hello_misc` 字符设备、`button_plat` 按键驱动、`ap3216c` 光感驱动；
 - 能演示：锁定屏、设置页（governor / 亮屏时长）、熄屏后触摸/按键唤醒；
-- 能演示：Buildroot 精简镜像开机自启相机（134 MiB，正常重启到相机约 9.07s；看门狗待做）；
-- 不能做：本地预览和网页推流同时、多客户端、缩放、相册/Web 管理、看门狗；
+- 能演示：Buildroot 精简镜像开机自启相机（134 MiB，正常重启到相机约 9.07s），看门狗在进程异常退出后触发复位；
+- 不能做：本地预览和网页推流同时、多客户端、缩放、相册/Web 管理；
 - 已知问题：见上面「已知限制」；
 - 构建/运行：见「构建」「运行」两节；
 - 数据：8 小时长跑见 `docs/performance.md` 的 2026-11-14 一节，
-  网页延迟和 1 小时推流见 2026-11-20 一节，Buildroot 精简见 2026-12-16 一节；
+  网页延迟和 1 小时推流见 2026-11-20 一节，Buildroot 精简见 2026-12-16 一节，
+  看门狗验证见 2026-12-17 一节；
 - 驱动细节：见 `docs/driver.md`。
-- Buildroot 过程、当前镜像、精简结果和后续计划：见 `docs/buildroot.md`。
+- Buildroot 过程、当前镜像、精简结果、看门狗验证和后续计划：见 `docs/buildroot.md`。
 
 ---
 

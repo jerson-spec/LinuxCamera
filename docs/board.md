@@ -3,7 +3,7 @@
 > 本文记录当前开发板、设备节点、网络、工具链、构建、部署和调试方式。
 > 如果换了板子、SDK 或摄像头，先更新本文。
 >
-> 当前阶段：v2.0 分层/线程化完成；Buildroot 第一版精简完成（134MiB，正常重启 9.07s）；看门狗和单元测试待做。
+> 当前阶段：v2.0 分层/线程化完成；Buildroot 第一版精简完成（134MiB，正常重启 9.07s）；看门狗真机验证完成；单元测试待做。
 
 ---
 
@@ -23,6 +23,7 @@
 | 按键 | KEY1=GPIO5_IO01→`KEY_F1`；KEY2=GPIO4_IO14→`KEY_F2`，低有效 |
 | 背光 | `pwm-backlight`，`/sys/class/backlight/backlight/`，`max_brightness = 8` |
 | 光感 | AP3216C，I2C `0x1e`，总线 `21a0000.i2c`（用户态 `/dev/i2c-0`） |
+| 看门狗 | `imx2-wdt 20bc000.wdog`，`/dev/watchdog`，timeout 60s（`nowayout=0`）；应用在日志初始化后武装 |
 | 显示结果 | letterbox 居中，左右各 112 像素黑色 |
 | 主机 | Windows + VMware/Ubuntu 虚拟机 |
 | 连接方式 | USB 转网口直连 + 串口（USB-TTL）+ ADB |
@@ -39,9 +40,17 @@
 当前 Buildroot 精简镜像的分区是 p1=4M（空）/ p2=128M（rootfs）/ p3=500M（userdate，
 只在分区表里，不在镜像文件末尾）；镜像 134 MiB（稀疏，实际占盘约 72 MB），
 rootfs.ext2 128M，rootfs 仍在 `/dev/mmcblk1p2`。rootfs 与 p2 同大小，首次启动不再扩容；
-原厂镜像则是 `100M / 800M / 50M`。正常重启 `camera_start` 约 9.07s（基线 14.65s），
-烧写后首次启动约 20.54s（含一次性 SSH host key 生成）。镜像大小、启动时间和后续计划见
-`docs/buildroot.md` 和 `docs/performance.md`。
+原厂镜像则是 `100M / 800M / 50M`。正常重启 `camera_start` 约 9.07s（基线 14.65s，
+为 2026-12-16 精简版数据），烧写后首次启动约 20.54s（含一次性 SSH host key 生成）。
+镜像大小、启动时间和后续计划见 `docs/buildroot.md` 和 `docs/performance.md`。
+
+2026-12-17 的看门狗版镜像大小不变（rootfs.ext2 128M / 整机 134MiB），sha256 为
+`9bd5c976af3213c69fa69ca82a37415d6a67afbefb80672ff9bc0425ec4bdd87`。应用启动后
+`/root/LinuxCamera/camera.log` 和 `/root/camera.out` 会打印
+`watchdog: armed on /dev/watchdog`；进程退出、主循环卡死或被 `kill -9` 后约 60s 复位。
+开发期临时关闭用 `CAMERA_WATCHDOG=0`。当前内核未启用 `CONFIG_WATCHDOG_SYSFS`，
+`/sys/class/watchdog/watchdog0/{timeout,nowayout}` 不存在；timeout/nowayout 看启动时的
+`dmesg`（`imx2-wdt 20bc000.wdog: timeout 60 sec (nowayout=0)`）。
 
 ### 1.1 网络连接
 

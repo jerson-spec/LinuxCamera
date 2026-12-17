@@ -36,6 +36,7 @@
 #include "display.h"
 #include "keys.h"
 #include "capture.h"
+#include "watchdog.h"
 
 static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_save = 0;
@@ -238,6 +239,7 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 
 	camera_t cam;
 	capture_t cap;
+	watchdog_t wd;
 	backlight_t bl;
 	lux_t lx;
 	autolight_t al;
@@ -272,6 +274,8 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 	memset(&cam, 0, sizeof(cam));
 	cam.fd = -1;
 	memset(&cap, 0, sizeof(cap));
+	memset(&wd, 0, sizeof(wd));
+	wd.fd = -1;
 	memset(&bl, 0, sizeof(bl));
 	bl.fd = -1;
 	memset(&lx, 0, sizeof(lx));
@@ -317,6 +321,20 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 			LOG_ERROR("log_init %s failed: %s",
 			          camera_cfg.log_file, strerror(errno));
 		}
+	}
+
+	/*
+	 * 看门狗：日志已初始化、后面的硬件初始化开始前武装；从这里开始
+	 * 初始化失败或卡死也能由硬件超时复位。
+	 * 默认不写 magic 'V'，任何退出都会在超时后复位；CAMERA_WATCHDOG=0
+	 * 只是开发期临时关闭，正常启动不设置。
+	 */
+	const char *watchdog_env = getenv("CAMERA_WATCHDOG");
+
+	if (watchdog_env != NULL && strcmp(watchdog_env, "0") == 0) {
+		LOG_INFO("watchdog: disabled by CAMERA_WATCHDOG=0");
+	} else if (watchdog_open(&wd, "/dev/watchdog") < 0) {
+		LOG_WARN("watchdog: continue without it");
 	}
 
 	/* 3.5 背光：失败只告警，采集和显示才是主功能 */
@@ -493,6 +511,9 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 
 	last_t0 = get_time_ms();
 	while (!g_stop) {
+		/* 主循环正常推进时喂狗；/stream 长循环在 http.c 里喂 */
+		(void)watchdog_ping(&wd);
+
 		t0 = get_time_ms();
 
 		/* 10ms 醒一次：没有输入事件也要看看采集线程有没有新帧 */
@@ -601,7 +622,7 @@ int app_run(const char *camera_cfg_path, const char *lcd_cfg_path)
 					exit_code = -4;
 					break;
 				}
-				http_serve(cfd, &cam, &camera_cfg, &g_stop);
+				http_serve(cfd, &cam, &camera_cfg, &g_stop, &wd);
 				capture_resume(&cap);
 			}
 
@@ -877,6 +898,9 @@ cleanup:
 		lcd_deinit();
 	if (tch_ok)
 		touch_close(&tch);
+
+	/* 不写 magic 'V'：关闭 fd 后由 imx2-wdt 超时复位兜底 */
+	watchdog_close(&wd);
 
 	return (exit_code != 0) ? -1 : 0;
 }

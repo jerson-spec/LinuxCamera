@@ -838,7 +838,7 @@ swupdate、gdb 等），但 1.5 GB 不是这些文件占的。MB 级精简方案
 | `100ask-imx6ull-pro-512d-systemv-v1.img` | 约 1.5GB（1,574,962,176 字节；`du` 约 152M） | 134MiB（140,510,208 字节；`du` 约 72M） |
 | 分区表（p1/p2/p3） | 1000M / 1500M / 500M | 4M / 128M / 500M |
 
-- 当前镜像 `sha256 = 9132d49f95e13de0ec223e51d462bebcacaea64c8354421f732ec17a955ea958`。
+- 当时的精简镜像 `sha256 = 9132d49f95e13de0ec223e51d462bebcacaea64c8354421f732ec17a955ea958`。
 - p3（userdate，500M）仍只在分区表里，不在镜像文件里；p2 仍是第 2 个分区，
   `root=/dev/mmcblk1p2` 不变。
 - `rootfs.ext2` 和 p2 都是 128M，首次启动 `resize2fs` 报
@@ -869,6 +869,39 @@ swupdate、gdb 等），但 1.5 GB 不是这些文件占的。MB 级精简方案
 - 还没测：从按下电源到第一帧的秒表时间、内核裁剪或进一步精简后的对比。后续待办见
   `docs/handoff.md` 第 10 节（内核裁剪里程碑、U-Boot `findtee`/`Unrecognized filesystem type`、
   `S09modload` 演示模块清理）。
+
+---
+
+## 2026-12-17：看门狗真机验证
+
+这一轮把应用内看门狗接进了项目镜像；代码实现见 `docs/buildroot.md` 5.1。
+
+### 镜像
+
+- `rootfs.ext2` 仍为 134,217,728 字节（128M）；整机镜像仍为 140,510,208 字节（134MiB）；
+- 当前看门狗版 `sha256 =
+  9bd5c976af3213c69fa69ca82a37415d6a67afbefb80672ff9bc0425ec4bdd87`；
+  2026-12-16 精简版为 `9132d49f95e13de0ec223e51d462bebcacaea64c8354421f732ec17a955ea958`。
+
+### 验证结果
+
+| 项 | 结果 |
+|---|---|
+| 内核驱动探测 | `imx2-wdt 20bc000.wdog: timeout 60 sec (nowayout=0)` |
+| 应用武装 | `/root/LinuxCamera/camera.log` 与 `/root/camera.out` 都有 `watchdog: armed on /dev/watchdog` |
+| 异常退出 | `kill -9 $(pidof test_camera_preview)` 后一分钟内复位，U-Boot 打印 `Reset cause: WDOG` |
+| 正常预览 | 超过 2 分钟不复位 |
+| `/stream` 推流 | 超过 2 分钟不复位 |
+| 主机单测 | `watchdog_test` PASS（用临时文件验证 open/write/close，未碰真实硬件） |
+
+### 说明
+
+- 应用内方案：主循环和 `/stream` 长循环都负责喂狗，没有独立线程或守护进程；
+- 不写 magic `'V'`，任何进程退出都会在约 60s 后复位；`CAMERA_WATCHDOG=0` 只供开发期临时关闭；
+- 当前内核未启用 `CONFIG_WATCHDOG_SYSFS`，`/sys/class/watchdog/watchdog0/{timeout,nowayout}`
+  不存在；启动时的 `dmesg` 可看到 timeout 和 nowayout；
+- 当前实现不检测“采集线程单独卡死但主循环仍在喂狗”的情况；
+- 本轮没有重新测量看门狗版的 `camera_start`。
 
 ---
 
