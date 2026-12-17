@@ -38,6 +38,7 @@ add_library(camera_core STATIC
     src/snapshot.c    # 修改：v2.0 拆分，拍照
     src/keys.c        # 修改：v2.0 拆分，按键
     src/capture.c     # 修改：v2.0 线程化，采集线程骨架
+    src/watchdog.c    # v2.0 看门狗
 )
 target_include_directories(camera_core PUBLIC
     include
@@ -122,6 +123,17 @@ target_link_libraries(config_test PRIVATE
     camera_core
 )
 
+# --------- 看门狗模块的独立测试 -----------
+add_executable(watchdog_test
+    tests/unit/watchdog_test.c
+)
+target_compile_options(watchdog_test PRIVATE
+    -Wall -Wextra
+)
+target_link_libraries(watchdog_test PRIVATE
+    camera_core
+)
+
 # --------- 光感直读的小测试 -----------
 add_executable(test_lux
     tests/manual/test_lux.c
@@ -157,4 +169,3 @@ install(FILES config/lcd.ini
 install(FILES config/trans.ini
 	DESTINATION etc/trans
 )
-
