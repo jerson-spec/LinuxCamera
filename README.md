@@ -2,7 +2,9 @@
 
 基于 i.MX6ULL + Linux V4L2 的相机项目。
 
-> **当前状态：v1.5（能联网看）+ W8–W9 驱动完成 + v2.0 分层/线程化完成 + Buildroot 精简第一版完成（134 MiB，正常重启 9.07s）+ 看门狗真机验证完成**
+> **当前版本：v2.0（2026-12-17）**
+>
+> 发布说明：[docs/release-v2.0.md](docs/release-v2.0.md)
 >
 > 已实现：
 > - V4L2 MMAP 采集、格式/分辨率枚举、MJPEG 保存 JPEG
@@ -18,6 +20,7 @@
 > - **1 小时网页推流：RSS/fd 不增长，延迟约 280–310 ms（v1.5）**
 > - **自写内核驱动：`hello_misc`（字符设备/poll）、`button_plat`（platform + input）、
 >   `ap3216c`（I2C 光感 + IIO）（W8–W9）**
+> - **v2.0 应用分层 + 采集线程：app/display/snapshot/keys/capture/watchdog，相机由采集线程独占**
 > - **背光调节：上下滑屏幕加减亮度**
 > - **自动亮度：环境光暗则屏暗，亮则屏亮**
 > - **锁定触摸屏：右侧 `LOCK/OPEN` 图标，上锁后点屏幕不再拍照/切分辨率**
@@ -25,18 +28,28 @@
 > - **Buildroot 镜像：开机自启相机，POKY/网络/按键已修复；第一版精简完成：镜像 134 MiB、rootfs.ext2 128M、正常重启到相机进程 9.07s（首启 20.54s 含一次性 SSH host key 生成）**
 > - **看门狗：应用持有 `/dev/watchdog`（imx2-wdt，timeout 60s）；`kill -9` 后一分钟内复位（`Reset cause: WDOG`），正常预览和 `/stream` 超过 2 分钟不复位（2026-12-17）**
 >
-> 尚未实现：
-> - 缩放（放大/缩小）
+> v2.1 / 后续：
+> - 完整单元测试套件与 CI（v2.0 只有 `watchdog_test`）
 > - 本地预览和网页推流同时进行（摄像头同一时刻只能一种格式）
-> - 相册 / Web 管理
-> - 多客户端、鉴权、HTTPS（v2.0）
-> - 单元测试（v2.0）；内核裁剪、启动链清理（v2.0 之后）
+> - 多客户端、鉴权、HTTPS
+> - 缩放、相册 / Web 管理、设置持久化
+> - 内核裁剪、启动链清理等
 >
+
+---
+
+## 演示视频
+
+[![LinuxCamera v2.0 演示视频封面](docs/pic/v2.0-demo-cover.svg)](https://github.com/jerson-spec/LinuxCamera/releases/download/v2.0/LinuxCamera-v2.0-demo.mp4)
+
+点击封面观看 v2.0 演示视频（GitHub Release asset：`LinuxCamera-v2.0-demo.mp4`）。
+[Release 页面](https://github.com/jerson-spec/LinuxCamera/releases/tag/v2.0)。
 
 ---
 
 ## 目录
 
+- [演示视频](#演示视频)
 - [功能](#功能)
 - [当前验证结果](#当前验证结果)
 - [数据流](#数据流)
@@ -65,7 +78,7 @@
 | ini 配置 | ✅ 已实现 |
 | 分级日志 | ✅ 已实现 |
 | CMake + Buildroot SDK 交叉编译 | ✅ 已实现 |
-| gdbserver + ADB 端口转发 | ✅ 基本流程已验证 |
+| gdbserver + 网络/SSH 调试 | ✅ 工具可用；当前镜像无 adbd，调试方法见下文 |
 | LCD framebuffer 打开、mmap、画像素 | ✅ 已实现 |
 | YUYV → RGB（FULL/LIMIT） | ✅ 已验证 |
 | RGB565（16bpp）/ XRGB8888（32bpp）写像素 | ✅ 已验证 |
@@ -91,9 +104,15 @@
 | 自动亮度（环境光 → 屏亮度） | ✅ 已验证 |
 | 锁定触摸屏（点图标，锁后只保留滑动/按键） | ✅ 已验证 |
 | 设置页（调频策略 / 亮屏时长，OK 生效） | ✅ 已验证 |
+| 应用分层（app/display/snapshot/keys/capture/watchdog） | ✅ v2.0 |
+| 采集线程（相机归 worker，主线程拷帧） | ✅ v2.0 |
+| Buildroot 自建镜像 + 开机自启 | ✅ v2.0 |
+| Buildroot 精简镜像（134 MiB，rootfs 128M） | ✅ v2.0 |
+| 看门狗（imx2-wdt，异常退出复位） | ✅ v2.0（2026-12-17 真机验证） |
+| 主机单测 `watchdog_test` | ✅ v2.0（完整测试套件见 v2.1） |
 | 缩放（放大/缩小） | ❌ 未实现 |
 | 本地预览 + 网页推流同时 | ❌ 摄像头同一时刻只能一种格式 |
-| 多客户端 / 鉴权 / HTTPS | ❌ v2.0 |
+| 多客户端 / 鉴权 / HTTPS | ❌ v2.1 / 后续 |
 
 ---
 
@@ -109,6 +128,18 @@
 - LCD：`/dev/fb0`，**1024×600**
 - 显示结果：画面居中，800×600 时左右各 112 像素黑边；640×480 时四周都有黑边
 - 这个黑边是**分辨率/宽高比不匹配**，不是 bug，用 letterbox 居中处理
+
+### v2.0 发布基线
+
+| 项 | 结果 |
+|---|---|
+| 最终镜像 | rootfs.ext2 134,217,728 字节（128M）；整机 140,510,208 字节（134MiB） |
+| 最终镜像 sha256 | `9bd5c976af3213c69fa69ca82a37415d6a67afbefb80672ff9bc0425ec4bdd87` |
+| 启动 | 正常重启 `camera_start` 14.65s → 9.07s（2026-12-16 精简镜像测得；看门狗版未重测） |
+| 本地长跑 | 8 小时 610390 帧，0 错误，RSS/fd 不增长（v1.0 历史数据） |
+| 网页推流 | 1 小时 26856 帧，RSS/fd 不增长（v1.5 历史数据） |
+| HTTP 延迟 | 800×600 约 311 ms；640×480 约 276 ms |
+| 看门狗 | `kill -9` 后一分钟内复位；预览和 `/stream` 超过 2 分钟不复位（2026-12-17） |
 
 已验证（v0.1）：
 
@@ -295,31 +326,48 @@ LinuxCamera/
 │   ├── lcd.ini
 │   └── trans.ini
 ├── include/
+│   ├── app.h
 │   ├── autolight.h
 │   ├── backlight.h
 │   ├── camera.h
+│   ├── capture.h
 │   ├── config.h
+│   ├── display.h
+│   ├── font.h
 │   ├── http.h
+│   ├── keys.h
 │   ├── lcd.h
 │   ├── log.h
 │   ├── lux.h
 │   ├── osd.h
+│   ├── settings.h
 │   ├── snapshot.h
 │   ├── touch.h
+│   ├── watchdog.h
 │   └── yuyv.h
 ├── src/
+│   ├── app.c
 │   ├── autolight.c
 │   ├── backlight.c
 │   ├── camera.c
+│   ├── capture.c
 │   ├── config.c
+│   ├── display.c
 │   ├── http.c
+│   ├── keys.c
 │   ├── lcd.c
 │   ├── log.c
 │   ├── lux.c
+│   ├── main.c
 │   ├── osd.c
+│   ├── settings.c
+│   ├── snapshot.c
 │   ├── touch.c
+│   ├── watchdog.c
 │   ├── yuyv.c
-│   └── main.c
+│   └── thread/
+│       ├── thread.c
+│       └── thread_evolution.patch
 ├── driver/                    # W8–W9 内核模块，不参与 CMake
 │   ├── README.md
 │   ├── hello_misc/
@@ -344,9 +392,15 @@ LinuxCamera/
 │   │   ├── test_camera_preview.c
 │   │   └── test_lux.c
 │   └── unit/
-│       └── config_test.c
+│       ├── config_test.c
+│       └── watchdog_test.c
 ├── third_party/
 │   └── inih/
+├── buildroot/                  # Buildroot 文本归档，不含二进制
+│   ├── config/
+│   ├── kernel/
+│   ├── overlay/
+│   └── README.md
 ├── docs/
 │   ├── architecture.md
 │   ├── board.md
@@ -357,8 +411,11 @@ LinuxCamera/
 │   ├── refactor-v2.md
 │   ├── release-v1.0.md
 │   ├── release-v1.5.md
+│   ├── release-v2.0.md
 │   ├── debug-log.md
-│   └── performance.md
+│   ├── performance.md
+│   └── pic/
+│       └── ...
 ├── scripts/
 │   ├── build.sh
 │   ├── build_dbg.sh
@@ -369,17 +426,18 @@ LinuxCamera/
 │   ├── soak_test.sh
 │   ├── mon.sh
 │   └── clock.html
-├── build-arm/
-└── stage/
+├── build-*/                    # 本机构建/交叉编译产物（忽略）
+└── stage/                      # cmake --install 产物（忽略）
 ```
 
 说明：
 
 - `src/`：生产代码，不带 `main`；
 - `tests/manual/`：需要板子/摄像头/LCD 的手动测试；
-- `tests/unit/`：无硬件依赖的自动测试；
-- `src/main.c`：当前仍是配置检查占位程序，不是正式 camera 主程序；
-- `build-arm/`、`stage/`：生成物，未提交；
+- `tests/unit/`：无硬件依赖的自动测试（当前有 `config_test`、`watchdog_test`）；
+- `buildroot/`：Buildroot 集成文本归档；服务/配置文本从这里同步，镜像和可执行文件不入库；
+- `tests/manual/test_camera_preview.c`：正式主程序入口（`app_run()`），`src/main.c` 仍是配置检查占位；
+- `build-*/`、`stage/`：生成物，未提交；
 
 ---
 
@@ -391,7 +449,7 @@ LinuxCamera/
 - CMake 3.16+
 - GCC / GNU Make
 - 100ask i.MX6ULL Buildroot SDK
-- `adb`
+- OpenSSH client（当前 Buildroot 镜像没有 adbd，使用串口 / SSH；原厂镜像才走 ADB）
 
 本项目面向 Linux/V4L2，不支持 Windows MSVC 原生编译。
 
@@ -406,7 +464,7 @@ Ubuntu 依赖：
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential cmake linux-libc-dev adb
+sudo apt install -y build-essential cmake linux-libc-dev openssh-client
 ```
 
 检查设备：
@@ -482,46 +540,58 @@ cmake --install build-arm --prefix "$PWD/stage"
 
 当前 install 只安装 `camera` 和配置；测试程序需要手动推送。
 
+### 6. 主机单测（看门狗模块，无需板子）
+
+```bash
+cmake -S . -B build-test
+cmake --build build-test --target watchdog_test -j"$(nproc)"
+./build-test/watchdog_test
+```
+
+当前 v2.0 只有这一个完整的主机单测；其余单元测试计划在 v2.1 补齐。完整镜像的构建、
+分区和烧写流程不在本节目，见 [docs/buildroot.md](docs/buildroot.md) 和
+[docs/board.md](docs/board.md)。
+
 ---
 
 ## 部署到板子
 
-使用 ADB，板子路径以 `/root/LinuxCamera` 为例。
+v2.0 的 Buildroot 镜像默认开机自启相机，程序目录是 `/root/LinuxCamera`，服务脚本是
+`/etc/init.d/S99camera`。当前镜像**没有 adbd**，调试走串口（`ttymxc0` 115200，
+root 空密码）或 `ssh root@192.168.10.50`。完整镜像的构建、分区和烧写见
+[docs/buildroot.md](docs/buildroot.md) 与 [docs/board.md](docs/board.md)。
 
-### 1. 确认连接
+当前镜像中的主要路径：
 
-```bash
-adb devices
-```
+| 项目 | 路径 |
+|---|---|
+| 相机程序 | `/root/LinuxCamera/test_camera_preview` |
+| 配置 | `/root/LinuxCamera/config/{camera.ini,lcd.ini}` |
+| 自启脚本 | `/etc/init.d/S99camera` |
+| 日志 | `/root/LinuxCamera/camera.log`、`/root/camera.out` |
+| 看门狗 | `/dev/watchdog`（`imx2-wdt`，timeout 60s） |
 
-### 2. 创建目录
-
-```bash
-adb shell mkdir -p /root/LinuxCamera/config
-```
-
-### 3. 推送程序和配置
-
-```bash
-adb push build-arm/test_Get_images /root/LinuxCamera/
-adb push build-arm/test_Draw_region /root/LinuxCamera/
-adb push build-arm/test_Trans_YUYV /root/LinuxCamera/
-adb push build-arm/test_camera_preview /root/LinuxCamera/
-adb push scripts/soak_test.sh /root/LinuxCamera/
-
-adb push config/camera.ini /root/LinuxCamera/config/
-adb push config/lcd.ini /root/LinuxCamera/config/
-adb push config/trans.ini /root/LinuxCamera/config/
-```
-
-### 4. 板子上执行
+### 只更新用户态程序（开发用）
 
 ```bash
-adb shell
+# Ubuntu：交叉编译
+cmake --build build-arm --target test_camera_preview -j"$(nproc)"
+
+# Ubuntu：先传到新文件名，避免覆盖正在执行的 inode
+scp build-arm/test_camera_preview \
+    root@192.168.10.50:/root/LinuxCamera/test_camera_preview.new
+
+# 板子：改名并重启服务
 cd /root/LinuxCamera
-sed -i 's/\r$//' soak_test.sh
-chmod +x test_Get_images test_Draw_region test_Trans_YUYV test_camera_preview soak_test.sh
+chmod +x test_camera_preview.new
+mv test_camera_preview.new test_camera_preview
+/etc/init.d/S99camera stop
+/etc/init.d/S99camera start
 ```
+
+> 注意：v2.0 的看门狗会在相机进程退出约 60s 后复位板子，所以 `stop` 和 `start` 要连续执行。
+> 开发调试时可用 `CAMERA_WATCHDOG=0 ./test_camera_preview` 手动启动来临时关闭看门狗；
+> 正式启动不要设置这个变量。发布版本建议直接重烧完整镜像。
 
 ---
 
@@ -763,13 +833,17 @@ tail -f camera.log
 
 ```bash
 cd /root/LinuxCamera
-gdbserver :1234 ./test_camera_preview
+# 先按注意中的方法临时关闭看门狗，避免断点停住后板子复位
+CAMERA_WATCHDOG=0 gdbserver :1234 ./test_camera_preview
 ```
 
-### 2. Ubuntu 上 ADB 端口转发
+### 2. Ubuntu 上连接 gdbserver
+
+当前 Buildroot 镜像没有 adbd，板子和 Ubuntu 在同一个 `192.168.10.0/24` 网段，
+直接连板子的 1234 端口，不需要 ADB 转发：
 
 ```bash
-adb forward tcp:1234 tcp:1234
+ssh root@192.168.10.50 true     # 先确认网络和 SSH 可达
 ```
 
 ### 3. Ubuntu 上启动交叉 gdb
@@ -786,7 +860,7 @@ gdb 里：
 ```gdb
 set pagination off
 set confirm off
-target remote 127.0.0.1:1234
+target remote 192.168.10.50:1234
 b main
 c
 ```
@@ -794,8 +868,8 @@ c
 常用断点：
 
 ```gdb
-b test_camera_preview.c:176     # S_FMT
-b test_camera_preview.c:294     # DQBUF
+b app_run
+b capture_pause
 b yuyv_to_rgb
 b lcd_put_pixel
 ```
@@ -814,7 +888,12 @@ p lcd_var_screeninfo_t
 
 - 远程调试不使用 `r`，用 `c`；
 - 程序退出后 gdbserver 结束；
-- gdb 仍走 ADB 转发；板子现在有 `192.168.10.50`，HTTP 直接访问。
+- 当前镜像走 SSH/网络调试，ADB 只适用于原厂镜像；
+- 看门狗启用时，主循环停在断点超过约 60s 板子会复位；长时间断点调试需要临时把
+  `S99camera` 的启动命令改成 `CAMERA_WATCHDOG=0 ./test_camera_preview ...` 并重启，
+  之后再用 `CAMERA_WATCHDOG=0 gdbserver ...` 调试；只在进程启动前设置环境变量有效；
+- 程序已由 `S99camera` 自动启动时，再起 gdbserver 会发生摄像头/看门狗冲突；
+  调试前先处理运行中的实例。
 
 ---
 
@@ -839,15 +918,15 @@ p lcd_var_screeninfo_t
 17. `poll revents mismatch` 的 WARN 已经注释掉，日志里不该再出现；
 18. 光感驱动占了 `i2c-0` 的 `0x1e` 后，`i2cget` 会报 `EBUSY`，属正常；
 19. 自动亮度上电有 1 秒宽限，手动滑动后 30 秒内不自动调；
-20. 只有看门狗的主机单测，还没有完整单元测试/CI；没有缩放；设置只存内存，重启回默认（NEVER + 当前 governor）；
+20. 只有看门狗的主机单测，完整单元测试/CI 计划在 v2.1；没有缩放；设置只存内存，重启回默认（NEVER + 当前 governor）；
 21. 采集线程转换时持锁约 14ms，主线程拷帧要等，`draw` 指标因此从 8.6ms 变成约 20ms（口径变化）；
 22. 线程版 RSS 比单线程多约 1.44MB（内部 RGB 帧）；640×480@30 下 conv+draw 已贴近 33ms 预算。
 23. Buildroot 镜像第一版精简后 134 MiB（rootfs.ext2 128M，分区 4M/128M/500M；p3 500M 仍只在分区表、不在镜像文件里），仍有厂商 LVGL 示例和少量库可继续裁；
-24. 正常重启到相机进程约 9.07s（基线 14.65s）；烧写后首次启动约 20.54s（含一次性 SSH host key 生成）；rootfs 与分区均 128M，首次启动不再扩容；
+24. 正常重启到相机进程约 9.07s（基线 14.65s；为 2026-12-16 精简版数据）；烧写后首次启动约 20.54s（含一次性 SSH host key 生成）；rootfs 与分区均 128M，首次启动不再扩容；
 25. 新内核下 eth0 才有 PHY，eth1 打不开；网络使用 eth0 静态 `192.168.10.50/24`；
 26. Buildroot 镜像有 OpenSSH/telnet（root 空密码），没有 adbd；部署走串口/SSH；
 27. 相机 stop/start 路径偶发 `vunmap_page_range` 警告，尚未解决；
-28. 内核没有做裁剪，Buildroot 自定义文件（overlay/patch/defconfig/genimage.cfg）文本已归档在 buildroot/，实际构建仍在 VM 的 SDK 树里；内核裁剪和启动链清理记在 v2.0 之后。
+28. 内核没有做裁剪，Buildroot 自定义文件（overlay/patch/defconfig/genimage.cfg）文本已归档在 buildroot/，实际构建仍在 VM 的 SDK 树里；内核裁剪和启动链清理记在 v2.1/后续。
 29. 看门狗由应用持有 `/dev/watchdog`，在日志初始化后武装；主循环与 `/stream` 长循环喂狗，不写 magic `'V'`，所以 `S99camera stop`、Ctrl+C、崩溃、`kill -9` 都会在约 60s 后复位；开发期临时关闭用 `CAMERA_WATCHDOG=0`。当前实现不检测“采集线程单独卡死但主循环仍在喂狗”的情况；
 30. 当前内核未启用 `CONFIG_WATCHDOG_SYSFS`，`/sys/class/watchdog/watchdog0/{timeout,nowayout}` 不存在；用启动时的 `dmesg`（`imx2-wdt ... timeout 60 sec (nowayout=0)`）查看。
 
@@ -909,23 +988,32 @@ p lcd_var_screeninfo_t
 - [x] 设置页：调频策略（governor）、亮屏时长（OK 生效 / BACK 取消）
 - [x] 亮屏超时熄屏 + 触摸/按键唤醒（第一下不触发动作）
 
-### v2.0
+### v2.0（已完成，2026-12-17 发布）
 
 - [x] 分层重构（app/display/snapshot/keys，测试程序只剩入口）
 - [x] 采集线程（相机归 worker，主线程拷帧上屏；单缓冲）
-- [ ] 单元测试
-- [ ] 多客户端 / 鉴权 / HTTPS
-- [ ] 本地预览 + 网页推流同时（先测 libjpeg-turbo 编解码开销）
 - [x] Buildroot 镜像跑通、开机自启相机（POKY/网络/按键已修）
 - [x] Buildroot 精简镜像与启动时间（第一版：134 MiB、rootfs 128M；正常重启 9.07s）
 - [x] 看门狗（2026-12-17 真机验证：kill -9 后一分钟内复位，预览/推流超过 2 分钟不复位）
+- [x] 发布说明与演示视频（[release-v2.0.md](docs/release-v2.0.md)；视频走 GitHub Release asset）
+
+### v2.1 / 后续
+
+- [ ] 完整单元测试与 CI（目前只有 `watchdog_test`）
+- [ ] 多客户端 / 鉴权 / HTTPS
+- [ ] 本地预览 + 网页推流同时（先测 libjpeg-turbo 编解码开销）
+- [ ] 内核配置裁剪、启动链清理（U-Boot `findtee`/`Unrecognized`、`S09modload` 等）
+- [ ] UVC stop/start 的 `vunmap_page_range` 警告
 - [ ] 内核/驱动方向：I2C/regmap、V4L2 深入
+- [ ] 缩放、相册 / Web 管理、设置持久化（M3 / 后续）
 
 ---
 
 ## 版本
 
-当前 `v1.5`（已打标签），W8–W9 驱动完成，v2.0 的分层/采集线程、Buildroot 精简镜像和看门狗均已跑通（134 MiB，正常重启 9.07s）：
+当前 `v2.0`（2026-12-17 发布），包含 v1.5 的全部功能、W8–W9 驱动、v2.0
+分层/采集线程、Buildroot 精简镜像和看门狗。完整发布说明见
+[docs/release-v2.0.md](docs/release-v2.0.md)，演示视频见[上方](#演示视频)。
 
 - 能演示：LCD 实时预览、触摸/按键拍照、分辨率轮换、OSD；浏览器打开
   `http://板子IP:8888/` 看连续画面、点“拍一张”；
@@ -933,7 +1021,7 @@ p lcd_var_screeninfo_t
 - 能演示：自写 `hello_misc` 字符设备、`button_plat` 按键驱动、`ap3216c` 光感驱动；
 - 能演示：锁定屏、设置页（governor / 亮屏时长）、熄屏后触摸/按键唤醒；
 - 能演示：Buildroot 精简镜像开机自启相机（134 MiB，正常重启到相机约 9.07s），看门狗在进程异常退出后触发复位；
-- 不能做：本地预览和网页推流同时、多客户端、缩放、相册/Web 管理；
+- 不能做（v2.1 / 后续）：完整单元测试/CI、本地预览和网页推流同时、多客户端/鉴权/HTTPS、缩放、相册/Web 管理、内核裁剪与启动链清理；
 - 已知问题：见上面「已知限制」；
 - 构建/运行：见「构建」「运行」两节；
 - 数据：8 小时长跑见 `docs/performance.md` 的 2026-11-14 一节，

@@ -22,19 +22,19 @@ v1.5               ✅ 完成并打标签（v1.5）
 W8–W9 驱动         ✅ 基本完成（hello_misc、button_plat、ap3216c + 自动亮度）
 产品 M1 闭环       ✅ 完成（按键/背光/光感/锁定/设置页/熄屏唤醒）
 W11 Buildroot      ✅ 镜像/自启/精简/启动优化/看门狗完成
+v2.0               ✅ 发布（2026-12-17）
 ```
 
 当前状态一句话：
 
-> **v2.0 的分层和采集线程已完成；Buildroot 镜像已经能开机自启相机，
-> 已精简并接入看门狗（镜像 134 MiB、rootfs 128M、正常重启 9.07s、
-> kill -9 后一分钟内复位）。下一步是单元测试，然后 v2.0；
-> 内核裁剪/启动链清理记在 v2.0 后。**
+> **v2.0 已发布：分层/线程化、自写驱动、Buildroot 精简镜像和看门狗都已收口；
+> 镜像 134 MiB，正常重启 9.07s，`kill -9` 后一分钟内复位。
+> 完整单元测试、多客户端/HTTPS、双端同时预览和内核裁剪等进入 v2.1/后续。**
 
 当前功能对应：
 
 ```text
-v1.5 + W8–W9（基本完成）
+v2.0（已发布）
 ```
 
 ---
@@ -119,20 +119,26 @@ v1.5 + W8–W9（基本完成）
 - [x] 开关标签页 10 次稳定；
 - [x] 1 小时推流：26856 帧、dropped 8、RSS/fd 不增长；
 
-### v2.0 可写简历
+### v2.0（已完成，2026-12-17 发布）
 
 - [x] 分层重构（app/display/snapshot/keys，测试程序只剩入口）
 - [x] 采集线程（相机归 worker，主线程拷帧，单缓冲）
-- [ ] 单元测试
-- [ ] 设计文档
-- [ ] 多客户端 / 鉴权 / HTTPS
 - [x] Buildroot 镜像跑通（内核/U-Boot/rootfs、开机自启、网络、按键修复）
 - [x] Buildroot 精简镜像（第一版：1.5 GB → 134 MiB；rootfs 128M）
 - [x] 启动时间优化（正常重启 14.65s → 9.07s）
 - [x] 看门狗（2026-12-17 真机验证：kill -9 后一分钟内复位，预览/推流超过 2 分钟不复位）
-- [ ] 多线程双端演示（backlog，见第 10 节；三槽环设计已记录，待编码实验后重启）
+- [x] 设计文档与发布说明（v2.0 文档收尾）
 
-Buildroot 的过程、当前镜像大小/启动数据、精简结果和后续计划见 `docs/buildroot.md`。
+### v2.1 / 后续（未完成）
+
+- [ ] 完整单元测试与 CI（v2.0 只有 `watchdog_test`）
+- [ ] 多客户端 / 鉴权 / HTTPS
+- [ ] 本地预览 + 网页推流同时（backlog，见第 10 节；三槽环设计已记录）
+- [ ] 内核裁剪里程碑、启动链与演示模块清理
+- [ ] UVC stop/start 的 `vunmap_page_range` 警告
+- [ ] 缩放、相册 / Web 管理、设置持久化（M3 / 后续）
+
+v2.0 发布说明见 `docs/release-v2.0.md`；Buildroot 的过程、当前镜像大小/启动数据、精简结果和后续计划见 `docs/buildroot.md`。
 
 ---
 
@@ -155,17 +161,17 @@ D:\Desktop\deepseek_harness_project\嵌入式Linux学习规划-相机主线.md
 | W4 | 触摸/UI/OSD | ✅ 完成（触摸、OSD） |
 | W5 | libjpeg、存卡 | ✅ 完成（MJPEG 直存，不需要 libjpeg） |
 | W6 | HTTP MJPEG | ✅ 完成（`/snapshot.jpg` + `/stream` + 首页） |
-| W7 | 重构/测试/文档 | 🟡 文档已补，测试未做 |
+| W7 | 重构/测试/文档 | 🟡 文档已补；完整测试移到 v2.1 |
 | W8–W9 | I2C/Input 驱动 | ✅ 字符设备/poll + platform/input + I2C 光感（IIO）+ 自动亮度 |
 | W10 | V4L2 深入 | 🟡 枚举/格式有实践 |
 | W11 | Buildroot/自启/看门狗 | ✅ 镜像/自启/精简/启动时间/看门狗完成 |
-| W12 | 性能/README/演示 | 🟡 README 已更新，8h + 1h 推流数据已有 |
+| W12 | 性能/README/演示 | ✅ README、发布文档和演示封面已更新；演示视频随 v2.0 GitHub Release 发布 |
 
 结论：
 
 > **W0–W6 完成，v1.5 已打标签；W8–W9 的四块（字符设备、poll、platform/input、
-> I2C 光感）都跑通了；产品 M1 收口；v2.0 的分层/线程化、Buildroot 镜像、精简/启动优化
-> 和看门狗已跑通，剩下单元测试，以及 M3 的相册/Web 管理。**
+> I2C 光感）都跑通了；产品 M1 收口；v2.0 已发布（分层/线程化、Buildroot 精简镜像、
+> 看门狗、文档/演示）；未完成项进入 v2.1/后续。**
 
 ---
 
@@ -266,9 +272,8 @@ display_ms
 顺带把背光（`/sys/class/backlight`）和自动亮度策略（`autolight.c`）做完了。
 
 产品侧 M1 也收口了：锁定屏、设置页（governor / 亮屏时长）、熄屏唤醒。
-下一步是相册 / Web 管理（M3），然后才是 v2.0 的重构。
-
-多客户端、鉴权、本地预览+推流同时，仍然放在 v2.0。
+v2.0 的分层/线程化、Buildroot 和看门狗已于 2026-12-17 完成并发布；多客户端、鉴权、
+本地预览+推流同时以及相册 / Web 管理（M3）移到 v2.1/后续。
 
 ---
 
@@ -292,11 +297,9 @@ display_ms
 ## 8. 版本标签规则
 
 - 只有达到版本验收，才打版本标签；
-- 已打：`v0.1`、`v0.5`、`v1.0`、`v1.5`；Buildroot 里程碑有
-  `buildroot-image-milestone`、`buildroot-slim-milestone`；另有里程碑标签
-  `capture-milestone-1`、`lcd-yuyv-milestone`、`preview-30fps-letterbox-milestone`、
-  `mjpeg-snapshot-milestone`、`resolution-switch-milestone`、`touch-input-milestone`
-  等，完整列表以 `git tag` 为准；
+- 已打：`v0.1`、`v0.5`、`v1.0`、`v1.5`、`v2.0`；里程碑标签有
+  `buildroot-image-milestone`、`buildroot-slim-milestone`、`watchdog-milestone` 等，
+  完整列表以 `git tag` 为准；
 - 每个标签附：
   - 能演示什么；
   - 不能做什么；
@@ -307,16 +310,17 @@ display_ms
 
 ## 9. 一句话
 
-> **v1.5 已经能演示：LCD 预览、触摸/按键拍照、切分辨率、浏览器看 MJPEG 流（约 300ms）；
-> 驱动四块（字符设备、poll、platform/input、I2C 光感）都跑通了，屏幕会跟着环境光调亮度。**
+> **v2.0 已发布：LCD 预览、触摸/按键拍照、切分辨率、浏览器看 MJPEG 流；
+> 驱动四块（字符设备、poll、platform/input、I2C 光感）和自动亮度都跑通了；
+> Buildroot 精简镜像开机自启，看门狗在异常退出后一分钟内复位。**
 
 ---
 
 ## 10. Backlog
 
-### 待办（2026-12-16 记）
+### v2.1 / 后续待办（2026-12-17 整理）
 
-- **内核裁剪里程碑（v2.0 之后）**：在现有 100ask 4.9.88 BSP 上做**内核配置裁剪**
+- **内核裁剪里程碑（v2.1 或后续）**：在现有 100ask 4.9.88 BSP 上做**内核配置裁剪**
   （kernel config fragment / defconfig），去掉不用的 Wi-Fi/蓝牙/音频/CAN/PPP/红外/
   未用文件系统等；保留 UVC/USB、V4L2、fb/LCD、pinctrl/GPIO、input、I2C、IIO、
   cpufreq、watchdog、eMMC/ext4、串口和 DTS 补丁；重编 zImage/dtbs/modules 和
@@ -364,5 +368,5 @@ M1 是“硬件控制闭环”，拆开看：
 - [x] 亮屏超时熄屏 + 触摸/按键唤醒（第一下只唤醒，不触发动作）；
 - [ ] 相册 / Web 管理：M3。
 
-M1 到这里算完成。下一步是相册/Web 管理（M3），然后 v2.0 的重构
-（线程化、拆 app.c、单测、Buildroot）。双端同时仍然放在 v2.0，别提前动线程。
+M1 到这里算完成。后续是相册/Web 管理（M3）；v2.0 的分层/线程化、Buildroot、
+看门狗已于 2026-12-17 发布，双端同时、完整单测等移到 v2.1/后续。

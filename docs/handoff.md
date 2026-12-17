@@ -11,6 +11,7 @@
 > 6. `docs/roadmap.md`（版本计划、memo 里的产品想法）
 > 7. `docs/performance.md`（8 小时、1 小时推流、延迟数据）
 > 8. `README.md`（对外入口）
+> 9. `docs/release-v2.0.md`（v2.0 发布说明：范围、验证、演示、未包含项）
 >
 > `docs/debug-log.md` 是用户自己维护的踩坑记录，**不要改它**。
 
@@ -21,30 +22,30 @@
 | 项目 | 当前值 |
 |---|---|
 | 项目 | i.MX6ULL Linux 相机（本地 + 网页） |
-| 当前阶段 | **v2.0 开发中：分层 + 线程化、Buildroot 精简、看门狗真机验证完成；单元测试待做** |
+| 当前阶段 | **v2.0 已发布（2026-12-17）；下一步 v2.1：完整单元测试、网络增强、双端预览、内核裁剪/启动链清理** |
 | 应用层 | 预览 + 触摸 + 按键 + OSD + 拍照 + HTTP 推流；背光/自动亮度/锁定屏/设置页；采集线程 |
 | 驱动层 | 已完成 `hello_misc`、`button_plat`、`ap3216c`（IIO 光感） |
 | 语言 | C（用户态），C（内核模块） |
 | 采集 | V4L2 MMAP，4 buffer，采集线程独占相机，主线程 `capture_copy` 拷贝 |
 | 显示 | `/dev/fb0`，1024×600，32bpp，双缓冲 + letterbox |
 | 摄像头 | `/dev/video1`，800×600@15 / 640×480@30 / 352×288@30 |
-| 内核镜像 | 100ask Linux 4.9.88 BSP（Buildroot 构建）+ DTS 补丁；未做内核裁剪/移植（内核裁剪记为 v2.0 后待办） |
+| 内核镜像 | 100ask Linux 4.9.88 BSP（Buildroot 构建）+ DTS 补丁；未做内核裁剪/移植（内核裁剪记为 v2.1/后续待办） |
 | 触摸 | `goodix-ts`，`/dev/input/event1`（按名字找，不写死） |
 | 按键 | KEY1=GPIO5_1→`KEY_F1`拍照；KEY2=GPIO4_14→`KEY_F2`切分辨率 |
 | 背光 | `/sys/class/backlight/backlight/`，`max_brightness = 8` |
 | 光感 | AP3216C，I2C `0x1e`，总线 `21a0000.i2c`（`/dev/i2c-0`） |
 | 板子 IP | `192.168.10.50`（USB 转网口直连 PC） |
 | HTTP | `/`、`/snapshot.jpg`、`/stream`，端口 8888 |
-| 当前分支 | `watchdog`（基于 `master` 的 `a9ed477`，原 `v2.0-final` 已改名）；HEAD 见 `git log --oneline -3` |
-| 当前标签 | `v1.0`、`v1.5`、`threading-milestone`、`buildroot-image-milestone`、`buildroot-slim-milestone` 等；`v2.0` 未发布 |
+| 当前分支 | `master`（`watchdog` 已合并，`aa6bc91` 为 watchdog 合并提交）；HEAD 见 `git log --oneline -3` |
+| 当前标签 | `v1.0`、`v1.5`、`v2.0`；里程碑 `threading-milestone`、`buildroot-image-milestone`、`buildroot-slim-milestone`、`watchdog-milestone` 等 |
 | 当前镜像 | Buildroot 精简镜像 134 MiB（rootfs.ext2 128M，分区 4M/128M/500M，p3 只在分区表）；sha256 `9bd5c976…`；看门狗已集成并完成 2026-12-17 真机验证；开机自启、回归通过；正常重启 9.07s 为 12-16 精简版数据 |
-| 下一步 | 单元测试 → `v2.0` 收尾 → `v2.0` 之后内核裁剪里程碑、启动链/演示模块清理；相册/Web 管理往后排 |
+| 下一步 | v2.1：完整单元测试/CI → 多客户端/鉴权/HTTPS、双端同时预览 → 内核裁剪/启动链清理；M3 相册/Web 管理往后排 |
 
 一句话：
 
-> **v2.0 分层/线程化完成；Buildroot 镜像已精简到 134 MiB，
-> 看门狗已在真机验证（kill -9 后一分钟内复位，Reset cause: WDOG）；
-> 下一步做单元测试，然后发布 v2.0。内核裁剪和启动链清理记在 v2.0 之后。**
+> **v2.0 已发布（2026-12-17）：分层/线程化、Buildroot 精简镜像、看门狗、
+> 文档和演示入口都已完成；下一步进入 v2.1 的单元测试、网络增强、
+> 双端同时预览和内核/启动链清理。**
 
 ---
 
@@ -83,6 +84,7 @@ v1.0   触摸 + OSD + MJPEG 拍照 + 8 小时长跑（610390 帧，0 错误）
 v1.5   HTTP：/、/snapshot.jpg、/stream；1 小时推流，延迟约 300ms
 W8–W9  hello_misc → button_plat（platform + input）→ ap3216c（IIO 光感）→ 自动亮度
 2026-12-17  看门狗：imx2-wdt（timeout 60s），kill -9 后一分钟内复位；正常预览/推流不复位
+v2.0         应用分层/采集线程 + Buildroot 精简镜像 + 看门狗 + 发布文档
 ```
 
 ---
@@ -91,87 +93,25 @@ W8–W9  hello_misc → button_plat（platform + input）→ ap3216c（IIO 光�
 
 ```text
 LinuxCamera/
-├── CMakeLists.txt
-├── README.md
-├── LICENSE.txt
+├── CMakeLists.txt / README.md / LICENSE.txt
 ├── cmake/toolchain-arm.cmake
 ├── config/
 │   ├── camera.ini
 │   ├── lcd.ini
 │   └── trans.ini
-├── include/
-│   ├── autolight.h
-│   ├── backlight.h
-│   ├── camera.h
-│   ├── config.h
-│   ├── http.h
-│   ├── lcd.h
-│   ├── log.h
-│   ├── lux.h
-│   ├── osd.h
-│   ├── snapshot.h
-│   ├── touch.h
-│   └── yuyv.h
-├── src/
-│   ├── autolight.c
-│   ├── backlight.c
-│   ├── camera.c
-│   ├── config.c
-│   ├── http.c
-│   ├── lcd.c
-│   ├── log.c
-│   ├── lux.c
-│   ├── osd.c
-│   ├── touch.c
-│   ├── yuyv.c
-│   └── main.c
-├── driver/                    # 内核模块，不参与 CMake
-│   ├── README.md
-│   ├── hello_misc/
-│   │   ├── hello_misc.c
-│   │   ├── Makefile
-│   │   ├── README.md
-│   │   └── test_hello.c
-│   ├── button_plat/
-│   │   ├── button_plat.c
-│   │   ├── Makefile
-│   │   └── lc_button.patch    # 设备树补丁
-│   └── ap3216c/
-│       ├── ap3216c.c
-│       ├── Makefile
-│       ├── ap3216c.patch      # 内核树 .dts 差异（含之前 lc_button 改动）
-│       └── README.md
+├── include/                    # 公共头文件，含 app/capture/display/keys/settings/watchdog
+├── src/                        # 生产代码；main.c 是配置检查占位
+├── src/thread/                 # 线程学习过程的中间文件（thread_*.c 被忽略）
+├── driver/                     # hello_misc / button_plat / ap3216c（不参与 CMake）
 ├── tests/
-│   ├── manual/
-│   │   ├── test_Get_images.c
-│   │   ├── test_Draw_region.c
-│   │   ├── test_Trans_YUYV.c
-│   │   └── test_camera_preview.c
-│   └── unit/config_test.c
+│   ├── manual/                 # test_camera_preview、test_capture 等
+│   └── unit/                   # config_test、watchdog_test
 ├── third_party/inih/
+├── buildroot/                  # Buildroot 文本归档（config / kernel / overlay）
 ├── docs/
-│   ├── architecture.md
-│   ├── board.md
-│   ├── driver.md
-│   ├── handoff.md
-│   ├── performance.md
-│   ├── release-v1.0.md
-│   ├── release-v1.5.md
-│   ├── roadmap.md
-│   ├── debug-log.md
-│   └── pic/
-├── scripts/
-│   ├── build.sh
-│   ├── build_dbg.sh
-│   ├── deploy.sh
-│   ├── deploy_dbg.sh
-│   ├── gdb.sh
-│   ├── setup_env.sh
-│   ├── soak_test.sh
-│   ├── mon.sh
-│   └── clock.html
-├── build-arm/
-└── stage/
+├── scripts/                    # 构建、部署、长跑、gdb 脚本
+├── build-*/                    # 本机构建产物（忽略）
+└── stage/                      # cmake --install 产物（忽略）
 ```
 
 ---
@@ -236,6 +176,16 @@ add_library(camera_core STATIC
     src/osd.c
     src/touch.c
     src/http.c
+    src/backlight.c
+    src/lux.c
+    src/autolight.c
+    src/settings.c
+    src/app.c
+    src/display.c
+    src/snapshot.c
+    src/keys.c
+    src/capture.c
+    src/watchdog.c
 )
 ```
 
@@ -245,33 +195,33 @@ Linux-only。
 
 | 模块 | 作用 |
 |---|---|
+| `app.c` | 应用初始化、主循环 `poll` 事件、暂停/恢复、统计、清理 |
+| `display.c` | 取帧后按行写 LCD、OSD、图标和翻页 |
 | `camera.c` | V4L2：open / set_format / set_fps / start / dequeue / queue / stop |
+| `capture.c` | 采集线程：相机归 worker，`capture_pause/resume/copy` |
+| `snapshot.c` | MJPEG 拍照存卡 |
+| `keys.c` | `lc-button` evdev 按键（KEY1 拍照 / KEY2 切分辨率） |
 | `lcd.c` | framebuffer、双缓冲、`lcd_write_line_rgb888`、`lcd_flip` |
 | `yuyv.c` | YUYV ↔ RGB，定点；`full` 是全局，先 `Is_full_range()` |
 | `osd.c` | 8×16 点阵，`osd_show_text` / 阴影 / 右对齐 / 矩形 |
 | `touch.c` | evdev 单点；`touch_read` 返回 -1/0/1；`touch_set_range` 覆盖坐标范围 |
 | `http.c` | `/`、`/snapshot.jpg`、`/stream`；单客户端；300ms 空连接超时 |
+| `backlight.c` / `lux.c` / `autolight.c` | 背光 sysfs、光感读取和自动亮度策略 |
+| `settings.c` | 设置页（governor / 亮屏时长） |
+| `watchdog.c` | 应用持有的 `/dev/watchdog` 开/喂/关，严格退出 |
 | `config.c` | inih，`app_config_t` 偏大，未拆 |
 | `log.c` | DEBUG/INFO/WARN/ERROR，无轮转 |
 
-### 4.3 `test_camera_preview.c`
+### 4.3 主程序入口与 `app.c`
 
-这是 v1.5 的主程序，约 900 行，承担：
+`tests/manual/test_camera_preview.c` 现在只剩入口（解析参数并调用 `app_run()`）；
+原来的约 900 行主循环已经拆到 `src/app.c`、`display.c`、`snapshot.c`、`keys.c`。
 
-- 初始化：camera.ini、lcd.ini、log、lcd、camera、touch、http；
-- 主循环 `poll`：
-  - 摄像头 fd；
-  - 触摸 fd；
-  - HTTP listen fd；
-  - 按键 fd（`lc-button`）；
-- 触摸：左半边 `g_save=1`，右半边 `g_res=1`；
-- 按键：`KEY_F1` → 拍照，`KEY_F2` → 切分辨率；
-- 每帧：DQBUF → YUYV→RGB → QBUF → 按行写 → OSD → flip → 统计；
-- `g_save`：`snapshot_mjpeg()`（STOP→MJPG→取一帧→写 jpg→切回 YUYV）；
-- `g_res`：`res_switch()` 轮换 800×600 / 640×480 / 352×288。
-
-注意：`g_save` / `g_res` 块在“取帧并上屏”之后。按键唤醒 poll 但没有摄像头帧时，
-代码会 `continue`，`g_save/g_res` 会保留到下一帧再处理。
+- 初始化：配置、日志、LCD、相机/采集线程、触摸、HTTP、背光/光感、看门狗；
+- 主循环：`poll` 触摸、HTTP、按键（10ms 超时）；相机归采集线程，主线程醒来后
+  `capture_copy()` 取帧并上屏；
+- `KEY_F1` / 触摸左半边拍照，`KEY_F2` / 触摸右半边切分辨率；
+- 实现细节和当前指标口径以 `docs/architecture.md` 第 5 节为准。
 
 ---
 
@@ -357,11 +307,12 @@ button: 1 irq=... key=60
 - DTS patch 在 Windows 上生成容易变成 UTF-16，`patch` 会报
   “Only garbage was found”；要转 ASCII/UTF-8，或在 Ubuntu 上用 `diff` 生成。
 
-### 6.4 还没做
+### 6.4 v2.1 / 后续还没做
 
-- 相册 / Web 管理（M3）；
-- v2.0：本地预览 + 推流同时、单元测试
-  （分层/线程化、Buildroot 精简/启动优化、看门狗已完成）。
+- 完整单元测试与 CI；
+- 多客户端 / 鉴权 / HTTPS、本地预览 + 推流同时；
+- 内核裁剪里程碑、启动链和演示模块清理；
+- 相册 / Web 管理（M3）、设置持久化、缩放。
 
 ---
 
@@ -553,37 +504,37 @@ tail -f soak/soak_*.log
 
 ## 10. 下一步
 
-### 马上
+v2.0 已发布（2026-12-17），发布说明见 `docs/release-v2.0.md`。下一阶段从 v2.1
+开始，按优先级：
 
-2026-12-15 的按键核对/完整回归、2026-12-16 的 Buildroot 精简第一版、
-2026-12-17 的看门狗真机验证都已完成。接下来：
+### 优先（v2.1）
 
-1. 单元测试（`yuyv`、`config`、`autolight`）和文档/README 收尾；
-2. 全部收口后合并回 master，打 `v2.0` 标签并补 release 文档。
+1. **完整单元测试与 CI**：`yuyv`、`config`、`autolight` 等都能脱硬件测；v2.0 目前
+   只有 `watchdog_test`；
+2. **内核裁剪里程碑**：基于 100ask 4.9.88 BSP，用 kernel config fragment 去掉不用的
+   Wi-Fi/蓝牙/音频/CAN/PPP/红外/未用文件系统等，保留 UVC/USB、V4L2、fb/LCD、
+   pinctrl/GPIO、input、I2C、IIO、cpufreq、watchdog、eMMC/ext4、串口和 DTS 补丁；
+   重编 zImage/dtbs/modules（`button_plat.ko`、`ap3216c.ko` 必须重编），重新回归并
+   记录 zImage/模块/启动时间。这是内核裁剪，不是内核移植；
+3. **启动链和演示模块清理**：查清 U-Boot 的 `findtee` / `Unrecognized filesystem type`
+   （`bad CRC` 只在烧写后首启出现；后续可再审 env），去掉或移出 `S09modload` 加载的
+   ds18b20/dht11/irda 演示模块；可顺便评估把 `S99camera` 提前、缩短/去掉 `sleep 1`、
+   移除 `S35resize`、清理厂商 LVGL 示例和 `bluetooth` 脚本。每次一项，重新测启动；
+4. **收尾遗留**：UVC stop/start 的 `vunmap_page_range` 警告；看门狗目前由主循环和
+   `/stream` 循环喂，采集线程单独卡死检测不到，后续可评估更独立的喂狗结构；
+5. **内核/驱动方向**：I2C/regmap、V4L2 深入。
 
-### 产品侧（M3）
+### 网络与交互（v2.1 / 后续）
+
+1. 多客户端 / 鉴权 / HTTPS；
+2. 本地预览 + 网页推流同时（先做 libjpeg-turbo 编解码实验；三槽环 + wake pipe
+   设计见 `docs/refactor-v2.md` 第 8 节）；
+3. 缩放。
+
+### 产品侧（M3 / 后续）
 
 1. 相册 / Web 管理：`/` 页面列图、下载、删除；板子端把 `images/` 暴露出来；
 2. 设置持久化（可选，`state.ini`），别急着动 `app_config_t`。
-
-### v2.0 剩下的
-
-- 单元测试（`yuyv`、`config`、`autolight` 都能脱硬件测）；
-- 设计文档和 release 收口；
-- 再往后的多客户端/鉴权/HTTPS。
-
-### v2.0 之后（2026-12-16 记）
-
-1. **内核裁剪里程碑**：详见 `docs/buildroot.md` 5.3。基于 100ask 4.9.88 BSP，用 kernel
-   config fragment 去掉不用的 Wi-Fi/蓝牙/音频/CAN/PPP/红外/未用文件系统等，保留
-   UVC/USB、V4L2、fb/LCD、pinctrl/GPIO、input、I2C、IIO、cpufreq、watchdog、eMMC/ext4、
-   串口和 DTS 补丁；重编 zImage/dtbs/modules（`button_plat.ko`、`ap3216c.ko` 必须重编），
-   重新回归并记录 zImage/模块/启动时间。目的是补“内核配置裁剪”经历，同时复测启动/体积；
-   这是内核裁剪，不是内核移植。
-2. **启动链和演示模块清理**：查清 U-Boot 的 `findtee` / `Unrecognized filesystem type`
-   （`bad CRC` 只在烧写后首启出现；后续可再审 env），去掉或移出 `S09modload` 加载的
-   ds18b20/dht11/irda 演示模块；可顺便评估把 `S99camera` 提前、缩短/去掉 `sleep 1`、
-   移除 `S35resize`、清理厂商 LVGL 示例和 `bluetooth` 脚本。每次一项，重新测启动。
 
 线程化和分层已经完成；三槽环 + wake pipe 的设计留给双端预览，先做 libjpeg-turbo
 编码实验再说，记录在 `docs/refactor-v2.md` 第 8 节。
@@ -618,7 +569,7 @@ tail -f soak/soak_*.log
 8. 确认 `lsmod | grep button`、`dmesg | grep button` 有两行；
 9. 按 KEY1/KEY2，确认拍照/切分辨率；
 10. `insmod ap3216c.ko`，确认 `in_illuminance_input` 有值、遮住会降；
-11. 看门狗已完成真机验证（2026-12-17）；下一步单元测试/v2.0 收口。内核裁剪和启动链清理见第 10 节（v2.0 之后）。
+11. v2.0 已发布（2026-12-17）；下一步从 v2.1 开始，完整待办见第 10 节。看门狗和发布验证的结论以本文第 8、9 节为准。
 
 ---
 
@@ -637,12 +588,13 @@ tail -f soak/soak_*.log
 | `docs/performance.md` | 8 小时、1 小时推流、延迟数据 |
 | `docs/release-v1.0.md` | v1.0 发布说明 |
 | `docs/release-v1.5.md` | v1.5 发布说明 |
+| `docs/release-v2.0.md` | v2.0 发布说明：范围、验证、演示、未包含项 |
+| `docs/pic/` | 文档图片（含 v2.0 演示视频封面） |
 | `docs/debug-log.md` | 用户自己的踩坑记录（不要改） |
 
 ---
 
 ## 14. 最后一句
 
-> **v2.0 的分层和采集线程已完成；Buildroot 镜像已精简到 134 MiB，
-> 看门狗已真机验证（kill -9 一分钟内复位）；下一步做单元测试，
-> 然后发 v2.0；内核裁剪/启动链清理和相册/Web 管理往后排。**
+> **v2.0 已发布：分层/线程化、Buildroot 精简镜像、看门狗和发布文档都已完成；
+> 下一步是 v2.1 的完整单元测试、网络增强、双端同时预览和内核/启动链清理。**

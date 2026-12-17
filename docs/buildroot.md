@@ -3,19 +3,20 @@
 > 2026-12-15：第一次把 LinuxCamera 做成自己的 Buildroot 镜像。
 > 2026-12-16：第一轮精简完成（rootfs 128M、镜像 134MiB、正常重启 9.07s）。
 > 2026-12-17：应用内看门狗集成并在真机验证通过（`kill -9` 后一分钟内复位）。
+> 2026-12-17：v2.0 收口发布，发布说明见 `docs/release-v2.0.md`。
 > 新会话先读 `docs/handoff.md`，再读本文；本文记录时间线、踩坑、
 > 当前镜像状态，以及看门狗验证和后续计划。
 
 ## 0. 一句话现状
 
-- 当前开发分支：`watchdog`（基于 `master` 的 `a9ed477`）；`buildroot` 已合并回 master
-  并打 `buildroot-slim-milestone`；
+- 当前分支：`master`；`watchdog` 已合并（合并提交 `aa6bc91`）并打 `watchdog-milestone`，
+  `buildroot` 已合并并打 `buildroot-slim-milestone`；v2.0 发布提交和 `v2.0` 标签见 `git log`/`git tag`；
 - 板子已经能跑 **自己构建的 Buildroot 镜像**：内核、设备树、U-Boot、rootfs 和镜像都是 Buildroot 出来的；
 - 开机自启已通（`/etc/init.d/S99camera`），POKY 动画、网络、按键的问题都已修掉；
 - 当前（2026-12-17 看门狗版）镜像 `100ask-imx6ull-pro-512d-systemv-v1.img` 为 134 MiB
   （140,510,208 字节；稀疏文件，实际占盘约 72 MB），rootfs.ext2 128 MB（ext4，
   rootfs.ext4 是指向它的符号链接）；分区表是 4M / 128M / 500M，p3 仍只在分区表里、
-  不在文件内（见 3.1）；**精简第一版和看门狗已完成，单元测试还没做**；
+  不在文件内（见 3.1）；**精简第一版和看门狗已完成，v2.0 已收口；完整单元测试移到 v2.1**；
   正常重启到相机进程 9.07s 是 2026-12-16 精简版的数据，看门狗版尚未单独重测；
 - Buildroot 树里的集成改动（overlay、kernel patch、defconfig、genimage.cfg）文本已归档到
   本仓库 `buildroot/`（只文本，二进制不入库，路径对照见 `buildroot/README.md`）；实际构建
@@ -30,7 +31,7 @@
 | Buildroot | `~/100ask_imx6ull-sdk/Buildroot_2020.02.x` |
 | 实际构建目录 | 当前精简用 `output-lite/`；基线 `output-camera/` 保留作回退（原厂 `output/` 没动） |
 | 目标 | 自建 rootfs + 开机自启 + 可控制/可精简的镜像 |
-| 还没做的内核工作 | 内核移植、内核裁剪（仍用 100ask 的 4.9.88 BSP + DTS 补丁；内核裁剪记在 5.3 的 v2.0 后待办） |
+| 还没做的内核工作 | 内核移植、内核裁剪（仍用 100ask 的 4.9.88 BSP + DTS 补丁；内核裁剪记在 5.3 的 v2.1/后续待办） |
 
 这里说的**移植**是把内核/驱动适配到新的板子或 SoC；**裁剪**是通过内核 menuconfig
 去掉不用的驱动和子系统来减小 zImage、模块和启动时间。本项目板子已有 100ask 的
@@ -427,7 +428,7 @@ sed '/psplash/d' board/100ask/nxp-imx6ull/rootfs-overlay/systemV/etc/init.d/rcS 
   只打了 DTS 补丁（lc_button、ap3216c 等），所以**没有做内核移植**；
 - **裁剪**：通过内核 menuconfig 去掉不用的驱动/子系统，减小 zImage 和模块，
   也让启动更干净。目前**还没做内核裁剪**，用的是 100ask 的 `100ask_imx6ull_defconfig`；
-  这项工作放在 v2.0 之后，已记在 5.3 的待办里；
+  这项工作放在 v2.1/后续，已记在 5.3 的待办里；
 - 内核裁剪对镜像体积的帮助不如 rootfs 大：zImage 约 7.6 MB，rootfs 精简前 500 MB、
   精简后 128 MB；启动时间的大头也在 rootfs 服务和内核初始化。先把 rootfs/服务/分区
   搞定，再考虑内核裁剪。
@@ -598,9 +599,9 @@ rootfs.ext2 与 p2 同大小，首启 `resize2fs` 无事可做；镜像 134MiB�
 - 首启 SSH host key 生成只发生一次，后续启动不受影响；
 - 下一轮只改启动顺序，不要同时再动包配置；每次一项并重测启动。
 
-#### 第 5 步：内核裁剪（v2.0 之后，已记待办）
+#### 第 5 步：内核裁剪（v2.1/后续，已记待办）
 
-2026-12-16 记：放到 v2.0 完成之后再启动；目的是补“内核配置裁剪”经历，也顺便复测
+2026-12-16 记：放到 v2.0 完成之后再启动（现已在 v2.1/后续）；目的是补“内核配置裁剪”经历，也顺便复测
 启动/体积。保持 4.9.88 BSP 可用，不把“内核裁剪”和“内核移植”混为一谈。
 
 - 用 kernel config fragment / `100ask_imx6ull_defconfig` 的派生配置关掉不用的：
@@ -616,7 +617,7 @@ rootfs.ext2 与 p2 同大小，首启 `resize2fs` 无事可做；镜像 134MiB�
 1.5GB -> 134MiB；正常重启 `camera_start` 14.65s -> 9.07s（烧写后首启 20.54s，
 一次性 SSH host key 生成）。记录在 `docs/performance.md`。
 
-真正打 `v2.0` 标签前还要看单元测试/收尾（看门狗已于 2026-12-17 验证完成）；内核裁剪放到之后。
+看门狗已于 2026-12-17 验证完成；v2.0 以“完整单元测试延后到 v2.1”的范围收口，内核裁剪放到之后。
 
 ### 4.6 是否必须“从头再 make”
 
@@ -650,22 +651,24 @@ rootfs.ext2 与 p2 同大小，首启 `resize2fs` 无事可做；镜像 134MiB�
 - 局限：只检测进程退出 / 主循环卡死；如果只是采集线程卡死、主循环仍在推进，
   当前实现检测不到。
 
-### 5.2 其余剩余项
+### 5.2 其余剩余项（v2.1 / 后续）
 
 2026-12-15 的按键核对/完整回归/文本归档、2026-12-16 的第一轮精简和启动优化、
-2026-12-17 的看门狗都已完成。剩下：
+2026-12-17 的看门狗和 v2.0 收口都已完成。以下移入 v2.1/后续：
 
-1. 单元测试（`config`、`yuyv`、`autolight` 等）；CI 可选；
-2. 设计文档/README 收尾；`v2.0` 收口（等单元测试）；`v2.0` 标签/release 文档；
-3. 产品 M3：相册 / Web 管理、设置持久化（可选）；
-4. v2.0 之后的多客户端 / 鉴权 / HTTPS；
-5. 双端预览（先做 libjpeg-turbo 编解码实验；三槽环 + wake pipe 设计见
+1. 完整单元测试（`config`、`yuyv`、`autolight` 等）和 CI；
+2. 多客户端 / 鉴权 / HTTPS；
+3. 双端预览（先做 libjpeg-turbo 编解码实验；三槽环 + wake pipe 设计见
    `docs/refactor-v2.md` 第 8 节）；
-6. 未解决的 `vunmap_page_range` 警告（UVC stop/start 路径）单独查。
+4. 产品 M3：相册 / Web 管理、设置持久化（可选）、缩放；
+5. 未解决的 `vunmap_page_range` 警告（UVC stop/start 路径）单独查；
+6. 内核裁剪和启动链/演示模块清理（见 5.3）。
+
+完整发布说明和 v2.0 不包含项见 `docs/release-v2.0.md`。
 
 ### 5.3 已记下的后续待办（2026-12-16）
 
-1. **内核裁剪里程碑（v2.0 之后）**：见 4.5 第 5 步；目标是补“内核配置裁剪”经历，
+1. **内核裁剪里程碑（v2.1 / 后续）**：见 4.5 第 5 步；目标是补“内核配置裁剪”经历，
    同时复查 zImage、模块和启动时间。保持 4.9.88 BSP 可用，不把“内核裁剪”和
    “内核移植”混为一谈。
 2. **启动链和演示模块清理**：
@@ -740,7 +743,7 @@ tail -20 /root/LinuxCamera/camera.log
 
 ## 7. 新会话接手前要做什么
 
-1. 精简第一版、按键核对、完整回归和看门狗真机验证已完成（2026-12-15/16/17）；下一步是单元测试/v2.0 收口；
+1. 精简第一版、按键核对、完整回归和看门狗真机验证已完成（2026-12-15/16/17），v2.0 已发布；下一步是 v2.1（完整单元测试、网络增强、双端预览、内核裁剪/启动链清理）；
 2. 如果 Buildroot 树里有新的 overlay/补丁/配置改动，按第 4.5 节第 1 步同步回仓库 `buildroot/`；
    只同步文本，镜像和 `.ko`/可执行文件不要进仓库；
 3. 更新 `docs/handoff.md`、`docs/roadmap.md`、`docs/performance.md` 的状态；
@@ -761,7 +764,7 @@ tail -20 /root/LinuxCamera/camera.log
   上板验证记录和文档状态更新单独一个 `docs:` commit；
 - Buildroot 的 overlay / kernel patch / defconfig / genimage.cfg 文本归档单独一个 commit；
   镜像、rootfs、zImage、dtb、u-boot-dtb.imx、`.ko`、可执行文件都不要进 git；
-- 精简里程碑的 `buildroot-slim-milestone` 已打；`v2.0` 等单元测试和收尾都过了再打
-  （精简/启动优化、完整回归和看门狗均已完成）；
+- 精简里程碑的 `buildroot-slim-milestone` 已打；v2.0 收尾版本的范围是
+  “完整单元测试延后到 v2.1”，`v2.0` 标签随发布提交创建；
 - 二进制发布走 GitHub Releases / 网盘，release 资源用压缩包（如 `emmc.img.gz`），
   不要把 img 塞进 git 历史；发版前留 SHA256。

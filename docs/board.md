@@ -3,7 +3,10 @@
 > 本文记录当前开发板、设备节点、网络、工具链、构建、部署和调试方式。
 > 如果换了板子、SDK 或摄像头，先更新本文。
 >
-> 当前阶段：v2.0 分层/线程化完成；Buildroot 第一版精简完成（134MiB，正常重启 9.07s）；看门狗真机验证完成；单元测试待做。
+> 当前阶段：v2.0 已发布（2026-12-17）；Buildroot 精简镜像已完成（134MiB，正常重启 9.07s）；看门狗真机验证完成；完整单元测试等未完成项移到 v2.1/后续。
+>
+> 当前 Buildroot v2.0 镜像**没有 adbd**；本文保留的 `adb` 命令只适用于原厂镜像或历史操作。
+> 当前调试用串口或 `ssh root@192.168.10.50` / `scp`，部署说明见 README 和 `docs/buildroot.md`。
 
 ---
 
@@ -26,7 +29,7 @@
 | 看门狗 | `imx2-wdt 20bc000.wdog`，`/dev/watchdog`，timeout 60s（`nowayout=0`）；应用在日志初始化后武装 |
 | 显示结果 | letterbox 居中，左右各 112 像素黑色 |
 | 主机 | Windows + VMware/Ubuntu 虚拟机 |
-| 连接方式 | USB 转网口直连 + 串口（USB-TTL）+ ADB |
+| 连接方式 | USB 转网口直连 + 串口（USB-TTL）+ SSH（原厂镜像用 ADB） |
 | 板子 IP | **192.168.10.50** |
 | 交叉工具链 | 100ask Buildroot SDK |
 
@@ -409,9 +412,10 @@ grep CMAKE_C_COMPILER build-arm/CMakeCache.txt
 
 ## 5. 部署
 
-原厂镜像的部署仍走 ADB。当前 Buildroot 镜像没有 adbd，但打开了
+原厂镜像的部署仍走 ADB。当前 Buildroot v2.0 镜像没有 adbd，但打开了
 OpenSSH/telnet（root 空密码）；网络通后可以直接
-`ssh root@192.168.10.50` / `scp`，串口也一直可用。
+`ssh root@192.168.10.50` / `scp`，串口也一直可用。下面这段 `adb` 流程只适用于
+原厂镜像；当前镜像的用户态更新方式见 `README.md` 的「部署到板子」。
 
 ```bash
 adb devices

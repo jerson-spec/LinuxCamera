@@ -1,6 +1,7 @@
 # 架构说明
 
-> 当前状态：**v1.5 + W8–W9 驱动完成 + M1 产品闭环 + v2.0 分层/线程化**（预览/触摸/OSD/拍照/HTTP + 字符设备、platform/input 按键、I2C 光感）。
+> 当前状态：**v2.0（2026-12-17 发布）**：v1.5 的本地预览/触摸/OSD/拍照/HTTP，加 W8–W9
+> 自写驱动、M1 产品闭环、v2.0 分层/采集线程、Buildroot 自建精简镜像和 imx2-wdt 看门狗。
 >
 > 本文描述当前真实代码结构，不描述理想中的最终架构。
 > 新会话请先读 `docs/handoff.md`，再读本文；驱动细节看 `docs/driver.md`。
@@ -147,31 +148,20 @@ LinuxCamera/
 │   ├── camera.ini
 │   ├── lcd.ini
 │   └── trans.ini
-├── include/
-│   ├── config.h
-│   ├── log.h
-│   ├── lcd.h
-│   └── yuyv.h
-├── src/
-│   ├── config.c
-│   ├── log.c
-│   ├── lcd.c
-│   ├── yuyv.c
-│   └── main.c
+├── include/                    # app/capture/display/keys/settings/watchdog 等公共头文件
+├── src/                        # 生产代码；main.c 是配置检查占位
+├── src/thread/                 # 线程学习过程的中间文件（thread_*.c 被忽略）
+├── driver/                     # hello_misc / button_plat / ap3216c（不参与 CMake）
 ├── tests/
-│   ├── manual/
-│   │   ├── test_Get_images.c
-│   │   ├── test_Draw_region.c
-│   │   ├── test_Trans_YUYV.c
-│   │   └── test_camera_preview.c
-│   └── unit/
-│       └── config_test.c
+│   ├── manual/                 # test_camera_preview、test_capture 等板级测试
+│   └── unit/                   # config_test、watchdog_test
 ├── third_party/
 │   └── inih/
+├── buildroot/                  # Buildroot 文本归档（config / kernel / overlay）
 ├── docs/
 ├── scripts/
-├── build-arm/
-└── stage/
+├── build-*/                    # 本机构建产物（忽略）
+└── stage/                      # cmake --install 产物（忽略）
 ```
 
 | 路径 | 职责 |
@@ -179,12 +169,13 @@ LinuxCamera/
 | `src/` | 生产代码，不带 `main` |
 | `include/` | 公共头文件 |
 | `tests/manual/` | 需要板子/摄像头/LCD 的手动测试 |
-| `tests/unit/` | 无硬件依赖的自动测试 |
+| `tests/unit/` | 无硬件依赖的自动测试（当前 `config_test`、`watchdog_test`） |
 | `config/` | ini 配置 |
 | `third_party/` | 第三方 inih |
+| `buildroot/` | Buildroot 集成文本归档（不含二进制） |
 | `cmake/` | 交叉工具链 |
 | `docs/` | 架构、板子、路线、交接、调试记录 |
-| `scripts/` | 构建/部署/gdb 辅助脚本（当前待修） |
+| `scripts/` | 构建/部署/gdb 辅助脚本 |
 | `build-*/`、`stage/` | 生成物，不提交 |
 
 ---
@@ -482,7 +473,7 @@ watchdog_test        # 看门狗模块主机测试（临时文件，不碰硬件
 
 按优先级：
 
-1. `test_camera_preview.c` 约 900 行，采集/显示/触摸/按键/OSD/拍照/切分辨率都在里面；
+1. `capture` 内部仍是单缓冲；采集线程转换时持锁约 14ms，主线程 `capture_copy` 要等待；
 2. `yuyv_to_rgb()` 没有 stride 参数；
 3. `yuyv.c` 全局 `full` 状态；
 4. `lcd.c` 全局状态；`lcd_init()` 重置日志、`lcd_deinit()` 关闭日志；
@@ -491,8 +482,8 @@ watchdog_test        # 看门狗模块主机测试（临时文件，不碰硬件
 7. 首帧延迟 1–1.6 s；切到 800×600 固定 1.7 s；
 8. HTTP 单客户端、阻塞式；推流期间触摸/按键不响应；
 9. 按键驱动假设 `button-gpios` 正好两个 GPIO；`gpio-keys` 必须 disabled；
-10. 主循环里还有一条 `poll revents mismatch` 的 WARN，是噪音；
-11. 只有看门狗的主机单测，还没有完整单元测试/CI；
+10. `poll revents mismatch` 的 WARN 已经注释掉，不要重新打开；
+11. 只有看门狗的主机单测，完整单元测试/CI 移到 v2.1；
 12. 看门狗由主循环/推流循环喂，没有独立守护进程；采集线程单独卡死不会触发复位；
     内核未启用 `CONFIG_WATCHDOG_SYSFS`，timeout/nowayout 要看启动 dmesg。
 
@@ -520,16 +511,16 @@ watchdog_test        # 看门狗模块主机测试（临时文件，不碰硬件
 - 产品侧：锁定屏、设置页（governor / 亮屏时长）、熄屏唤醒；
 - 剩下相册/Web 管理，以及有余力再看 UVC/V4L2 内核代码。
 
-### v2.0 重构（已完成）
+### v2.0（已完成，2026-12-17 发布）
 
-- `test_camera_preview.c` 已经 900 行，把主循环拆到 `src/app.c`；
-- 显示部分抽到 `src/display.c`；
-- `src/main.c` 只负责参数解析和编排；
-- 日志只在 main 初始化一次，`lcd.c` 不再碰日志；
-- 再拆 `app_config_t`，给 touch/OSD/http 加配置项；
-- 补单元测试（yuyv 转换、config 解析可以脱离硬件测）。
+- 主循环从 `tests/manual/test_camera_preview.c` 拆到 `src/app.c`；显示、拍照/存卡、
+  按键分别落到 `display.c`、`snapshot.c`、`keys.c`；
+- `capture.c` 引入采集线程：相机和 V4L2 归 worker，主线程用 `capture_copy()` 取帧；
+- `watchdog.c` 接入应用内看门狗（2026-12-17 真机验证）；
+- `app_config_t` 拆分、`yuyv`/`autolight` 单元测试、多客户端/HTTPS、双端预览等
+  **没有在 v2.0 完成**，已移到 v2.1/后续，见 `docs/release-v2.0.md`。
 
-分层、采集线程和这些拆分已经完成。2026-12-17 的当前状态：
+2026-12-17 的当前状态：
 
 - Buildroot 镜像已跑通，开机自启、网络、按键问题已修；
 - 第一版精简完成（镜像 134 MiB，rootfs.ext2 128M）；
@@ -537,8 +528,8 @@ watchdog_test        # 看门狗模块主机测试（临时文件，不碰硬件
   正常预览和推流超过 2 分钟不复位；
 - 正常重启到相机进程约 9.07s 是 2026-12-16 精简版数据（看门狗版未重测）；
   内核 config 仍未裁剪；
-- 下一步是单元测试/v2.0；内核裁剪、启动链清理记在 v2.0 之后，细节见
-  `docs/buildroot.md`。
+- 下一步是 v2.1：完整单元测试、网络增强、双端预览、内核裁剪/启动链清理，细节见
+  `docs/roadmap.md` 和 `docs/buildroot.md`。
 
 ---
 

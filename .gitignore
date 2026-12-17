@@ -46,3 +46,9 @@ u-boot-dtb.imx
 
 # thread 练习中间文件
 src/thread/thread_*.c
+
+# 演示视频走 GitHub Release asset，不提交进仓库
+*.mp4
+*.mov
+*.mkv
+*.webm
